@@ -3,14 +3,14 @@
 | Property     | Details                                                                       |
 | ------------ | ----------------------------------------------------------------------------- |
 | Status       | Proposed — pending Day 4 peer review and Day 5 mentor review                  |
-| Version      | 0.1.0                                                                         |
+| Version      | 0.2.1                                                                         |
 | Created      | 2026-11-20                                                                    |
-| Last updated | 2026-11-24                                                                    |
+| Last updated | 2026-11-29                                                                    |
 | Owner        | Lumen project owner                                                           |
 | Scope        | Permission-aware RAG knowledge assistant on the cohort shared platform        |
 | Timebox      | Four weeks / 20 working days / approximately 80 hours including platform work |
 
-> **How to read this proposal:** “Required” statements come from the supplied Lumen SRS and shared-platform baseline. “Proposed” statements are architecture choices to be confirmed by the mentor and the other two platform owners. The SRS deliberately leaves technologies, partitioning, data model, chunking, and retrieval algorithms open for the design review.
+> **How to read this proposal:** “Required” statements come from the supplied Lumen SRS and shared-platform baseline. “Proposed” statements are architecture choices to be confirmed by the mentor and the other two platform owners. The SRS deliberately leaves technologies, partitioning, data model, chunking, and retrieval algorithms open for the design review. Next.js is retained by the Lumen owner; MinIO is the Lumen owner's selected shared storage proposal, pending team agreement. The companion [shared-services design](shared-services.md) defines proposed PB-12–PB-14 provider-side contracts; the platform repository becomes authoritative when agreed.
 
 ## Contents
 
@@ -44,6 +44,8 @@ This proposal is grounded in four documents, all dated 14 November 2026:
 3. **Folio — Software Requirements Specification**, used to confirm the need for a reusable queue, dead-letter handling, object storage, CI, and LLM gateway; **Folio's invoice processing is not part of Lumen**.
 4. **Sentinel — Software Requirements Specification**, used to confirm observability, alerting, rollback, and eval needs across the platform; **Sentinel's investigation agent is not part of Lumen**.
 
+The revision also cross-references the Sentinel architecture proposal (20 November 2026, especially pp. 3–5, 9, 11, 18, 30–32 and 40) and Folio's architecture on `develop`. These are proposed designs, not implementation acceptance evidence.
+
 ### 1.1 Problem statement
 
 Lumen allows signed-in users to ask questions about documents stored in their team's workspaces. Answers must be grounded in passages from documents **the user is currently allowed to read**. Citations must open the actual source passage. Admins manage workspaces, folders, documents, and individual read permissions. Bulk ingestion and retrieval are evaluated for quality, speed, cost, and security.
@@ -53,7 +55,7 @@ Lumen allows signed-in users to ask questions about documents stored in their te
 - **Authorization is mandatory at data retrieval:** restrict candidates _inside the database search_, never retrieve globally and remove unauthorized hits afterward.
 - **A folder is the authorization boundary:** document chunks inherit the folder's read scope; no per-document ACL is introduced.
 - **One document corpus, two paths:** ingestion writes chunks and vectors; question answering reads that same index.
-- **One shared platform:** Lumen consumes shared Postgres/pgvector, S3-compatible storage, queue/DLQ, autoscaler, deployment/CI, telemetry and LLM gateway. Do not provision competing copies in the Lumen repository.
+- **One shared platform:** Lumen consumes shared Postgres/pgvector, S3-compatible MinIO storage, queue/DLQ, autoscaler, deployment/CI, telemetry and LLM gateway. Do not provision competing copies in the Lumen repository.
 - **Citations are checked by code:** the UI can cite only chunks that were both in scope and actually included in the model's context.
 - **Failures remain visible:** an ingestion problem produces a failed status and explanation; an unanswered question produces an explicit abstention, not an invented answer.
 - **Fit the four-week timebox:** a modular API, one worker type, a simple frontend and lightweight hybrid search; add complexity only if measured results justify it.
@@ -83,7 +85,7 @@ The technologies below are a **proposal, not mandates in the SRS**. Platform-wid
 | ORM and migrations        | **SQLAlchemy + Alembic + psycopg**                                                  | Explicit SQL and migration control, including vector types and indexes                                   | Lumen                                   |
 | Queue and DLQ             | **RabbitMQ** (proposed shared selection)                                            | Durable delivery, retries, poison-message handling; compatible with KEDA                                 | Shared platform                         |
 | Worker autoscaling        | **KEDA ScaledObject** driven by queue depth                                         | Set min replicas 0 or 1, max >= 5, scale back after backlog drains                                       | Shared platform                         |
-| Object storage            | **S3-compatible service** selected by team                                          | Private originals, optional pre-signed upload/download                                                   | Shared platform                         |
+| Object storage            | **MinIO (S3-compatible)** — Lumen owner's selection, pending platform agreement     | Private originals in the local cluster; aligns with Folio; standard S3 SDK and short-lived upload URLs   | Shared platform                         |
 | LLM access                | **Shared LLM gateway**, potentially LiteLLM                                         | One controlled, metered route for _all_ embedding, answering and judge model calls                       | Shared platform                         |
 | Local Kubernetes          | **k3d/k3s** (proposed)                                                              | Lightweight local cluster, compatible with Helm/GitOps and the 16 GB limit                               | Shared platform                         |
 | Deployment, CI            | **Shared Helm library chart + GitOps controller + reusable CI workflow**            | Exactly follows PB-04–PB-07; no hand-managed production deployments                                      | Shared platform                         |
@@ -105,7 +107,7 @@ The technologies below are a **proposal, not mandates in the SRS**. Platform-wid
 %%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 30, "rankSpacing": 48}}}%%
 flowchart TB
   U["Member / Admin"]
-  WEB["Lumen Web UI"]
+  WEB["Next.js Web UI"]
   EVAL["Golden + Leak Eval CLI"]
   API["Lumen API"]
   DOCS["Document Management"]
@@ -118,7 +120,7 @@ flowchart TB
   MQ[(Queue + DLQ)]
   KEDA["KEDA Autoscaling"]
   PG[(Postgres + pgvector)]
-  OBJ[(S3-compatible object storage)]
+  OBJ[("MinIO object storage")]
   GATEWAY["LLM Gateway + Budget"]
   OTEL["Telemetry + Eval Dashboard"]
   U --> WEB
@@ -166,21 +168,24 @@ flowchart TB
 flowchart TB
   B["Browser"]
   ING["Ingress"]
-  FE["Frontend deployment"]
+  FE["Next.js frontend deployment"]
   BE["FastAPI deployment"]
   WK["Ingestion worker deployment: 0/1–5+ replicas"]
   Q[(Shared queue broker: lumen queues)]
   AUT["KEDA"]
   PG[(Postgres server: separate lumen DB)]
-  S3[(Shared object store: lumen bucket/prefix)]
+  S3[("Shared MinIO: private lumen bucket")]
   GW["LLM Gateway"]
   OBS["Metrics / Logs / Eval"]
   PROVIDER["Allow-listed model provider"]
   B --> ING
   ING --> FE
+  ING -->|API route| BE
+  ING -->|Scoped upload route| S3
   FE --> BE
   BE --> Q
   Q --> WK
+  Q --> AUT
   AUT -. queue depth .-> WK
   BE --> PG
   BE --> S3
@@ -201,7 +206,7 @@ flowchart TB
   class B,PROVIDER external;
 ```
 
-**Resource note:** One 16 GB laptop must run the platform plus Lumen (PB-02); _all three projects on one 16 GB laptop_ is only a Should (PB-03). Set explicit limits through the shared Helm chart and measure memory during five-worker ingestion. Avoid running local models and a separate vector database; provider calls travel through the gateway.
+**Resource note:** One 16 GB laptop must run the platform plus Lumen (PB-02); _all three projects on one 16 GB laptop_ is only a Should (PB-03). Set explicit limits through the shared Helm chart and measure memory during five-worker ingestion. Avoid running local models and a separate vector database; provider calls travel through the gateway. Route `/api` and browser-accessible signed upload requests through agreed ingress routes; do not expose the MinIO admin console or provider credentials. Disable proxy buffering for answer streams. If presigned upload routing is unavailable, use an authenticated bounded API upload to the same manifest's staging key without changing finalization semantics.
 
 ### 3.3 What Lumen builds and what the team builds
 
@@ -216,18 +221,18 @@ The shared-platform document **suggests the Lumen owner lead PB-12–PB-14** (sh
 
 ### 3.4 Shared-service integration contracts
 
-These are proposed interface requirements for the shared-platform team, not final choices of vendor or protocol. Record the approved contracts in the platform repository; Lumen consumes them by configuration.
+These are proposed interface requirements for the shared-platform team, not final choices of vendor or protocol. Record the approved contracts in the platform repository; Lumen consumes them by configuration. See [shared-services.md](shared-services.md) for the provider-side design. There is no direct product API, queue or database dependency between Lumen, Folio and Sentinel.
 
-| Contract                   | Lumen need                                                                                                                        | Folio / Sentinel compatibility                                                                                                                                                                              |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database                   | Separate project DB, pgvector extension, migration credentials distinct from runtime roles                                        | Folio owns its invoice schema; Sentinel's Orders and Payments each need isolated databases in addition to any incident store (Sentinel FR-TS-01). Provision through platform config, not another DB server. |
-| Queue                      | Named durable ingestion/retry/DLQ resources; publish confirmation; backlog and dead-letter metrics; project-scoped permissions    | Folio requires queue scaling, crash-safe business effects, five-attempt DLQ and visibility; queue delivery alone cannot guarantee exactly-once processing.                                                  |
-| Object storage             | Private project bucket/prefix, authenticated access, checksum verification support                                                | Folio submits PDF/PNG/JPEG, so shared storage must not enforce Lumen-only media types.                                                                                                                      |
-| Gateway                    | Per-project credentials and hard daily budgets; embedding and streamed generation; feature-tagged token/cost/latency records      | Folio needs two extraction tiers and separately allocated CI eval calls; Sentinel needs bounded investigation calls. Budget reservations must be concurrency-safe across workers.                           |
-| Autoscaler                 | Queue-depth driven scale-to-zero or one and up to at least five; expose scale activity                                            | Folio also scales queue workers; platform resource limits must apply to each deployment.                                                                                                                    |
-| Delivery and observability | Commit-SHA images, standard Helm library, GitOps rollback/history, OpenTelemetry, alert webhook labels, shared evaluation results | Sentinel needs read-only telemetry/deploy tools and approval-controlled rollback; Folio needs reusable CI for an eval gate. Those product-specific features are not Lumen requirements.                     |
+| Contract                   | Lumen need                                                                                                                                             | Folio / Sentinel compatibility                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database                   | Separate `lumen` DB, pgvector extension, migration credentials distinct from runtime roles                                                             | Folio has `folio`; Sentinel R-4 requests `sentinel`, `orders`, `payments`, `chaos`, each with its own role(s), plus capacity for at least 200 connections for PB-03. Provision from config, revoke public CONNECT, validate memory and pool limits; do not provision competing servers.                                                                               |
+| Queue                      | Proposed `lumen.ingestion` and `lumen.ingestion.dlq`; durable delivery, confirms, retry/DLQ metrics, project-scoped permissions                        | Folio `folio.invoices`; Sentinel R-5 requests `sentinel.investigations` and `sentinel.actions`. Five failed deliveries, not initial plus five retries. Common versioned envelope with event identity, correlation, generation in product payload; count failed deliveries durably, including crash redeliveries. At-least-once transport, idempotent product effects. |
+| Object storage             | Private MinIO bucket `lumen-documents` (proposed name); authenticated S3 access, checksum and immutable/versioned originals                            | Folio needs private `folio-invoices` for PDF/PNG/JPEG. Sentinel needs no bucket. No public read, separate project credentials, local persistent storage.                                                                                                                                                                                                              |
+| Gateway                    | Per-project credentials and hard daily budgets; batch embeddings and OpenAI-compatible streamed generation; feature-tagged per-call token/cost/latency | Sentinel R-6 requires agent tool calls, structured findings, judge and roughly USD 10 on eval days (confirm against actual maximum). Folio needs two extraction tiers, structured output, separately allocated CI allowance and agreed PDF/image input strategy. Budget reservations must be concurrency-safe across workers.                                         |
+| Autoscaler                 | Queue-depth driven scale-to-zero or one and up to at least five; expose scale activity                                                                 | Sentinel investigation worker 1–2; Folio configurable backlog scaling. Shared limits and product concurrency/pools must fit resources.                                                                                                                                                                                                                                |
+| Delivery and observability | SHA images, shared Helm/GitOps, standard health and metrics paths, project-labelled authenticated webhook, shared eval results                         | Sentinel needs read-only telemetry/deploy tools and approval-controlled rollback; Folio needs reusable CI for an eval gate. Adopt the observability lead's proposed `eval-result/v1` contract after review.                                                                                                                                                           |
 
-Platform ownership is proposed: Lumen leads PB-12–14; Folio leads delivery; Sentinel leads observability. Confirm at the team design review. All three still review the other components. For alert routing Lumen provides an authenticated webhook receiver or an agreed endpoint owned by its product, not a separate alert-routing system.
+Platform ownership is proposed: Lumen leads PB-12–14; Folio leads delivery; Sentinel leads observability. Confirm at the team design review. All three still review the other components. Keep Lumen's authenticated `/api/v1/internal/alerts`; register its actual URL and credential in the shared project registry, rather than requiring all products to rename their routes. See the companion document for configuration proposals, not independently maintained production infrastructure.
 
 ## 4. Lumen product components
 
@@ -308,6 +313,8 @@ erDiagram
     string status
     string failure_reason
     int generation
+    string embedding_model_id
+    string embedding_config_id
   }
   CHUNKS {
     uuid id PK
@@ -388,7 +395,7 @@ The ER diagram shows the core product entities; the following supporting tables 
 - `workspace_memberships`: composite PK `(workspace_id, user_id)`; `folder_grants`: composite PK `(folder_id, user_id)`; enforce same-workspace active membership on grant creation, revoke grants transactionally on membership removal. Retrieval independently checks active membership.
 - `folders`: unique `(id, workspace_id)`; `documents`: composite FK `(folder_id, workspace_id)` to `folders`, unique `(id, workspace_id, folder_id)`; `document_versions`: unique `(id, document_id)`; `documents(active_version_id, id)` must reference `document_versions(id, document_id)` owned by the same document (nullable until ready; use FK column order matching referenced uniqueness). No mutable folder move in Must scope.
 - `chunks`: unique `(document_version_id, chunk_index)` and NOT NULL scope fields, content, embedding and search vector for published chunks. Validate chunk scope against the document through composite FKs (add `document_id` as a supporting chunk column) or a DB trigger joining the version and document. Prefer declarative composite keys in the migration; application checks alone are insufficient.
-- Store immutable source locators (`char_start`, `char_end`, `line_start`, `line_end`, optional PDF bounding boxes) and a `source_text_hash`; store `embedding_model_id` and `chunker_version` on the version. Enforce range and vector-dimension checks before READY.
+- Store immutable source locators (`char_start`, `char_end`, `line_start`, `line_end`, optional PDF bounding boxes) and a `source_text_hash`; store `embedding_model_id`, `embedding_config_id` and `chunker_version` on the version. The embedding configuration identifies the pinned provider/model revision (not a silently mutable alias), dimension and any document/query preprocessing or task parameters; encode these in one versioned config identifier. Enforce range, configuration and vector-dimension checks before READY. Only one compatible embedding configuration is active for Must scope; changing it requires a controlled re-embedding and cutover, not a mixed-vector query.
 - `ingestion_jobs`: one active job per version/generation, `lease_expires_at`, `generation`, `last_error`, `updated_at`; fence final writes by lease token and generation. A replacement version carries a monotonically increasing document revision; only the newest eligible revision may activate.
 - `messages`: add `status`, `created_at`, `context_id`, `usage` (metadata), and `request_id`; `answer_citations`: unique `(message_id, sentence_index, chunk_id)` and link to the matching delivered-context row. Treat missing provenance as unreadable, not public. Retain tombstone IDs or mark dependent answers hidden before purging source bytes; never cascade away the only evidence of a restriction.
 - Use a partial unique live-content registration key (workspace, folder, verified SHA-256), e.g. a small `document_content_keys` table with a unique composite key and version FK if the normalized version table cannot enforce it directly. Reserve this key in the same transaction as the version/outbox. Release it on deletion; retry failed versions using the existing reservation. Concurrent duplicate uploads must converge on one version.
@@ -398,7 +405,7 @@ Enforce role/state enums, timestamps, FK actions and no public storage URLs at m
 ### 5.3 Content change, re-upload and deletion
 
 - **Unchanged re-upload:** compare checksum against an existing live document version in the same folder. Return the existing document/version, without enqueueing or duplicating chunks (`FR-IN-04`).
-- **Changed file / replacement:** process as an inactive version, then atomically switch `active_version_id` once all chunks and embeddings pass validation. Old chunks may be cleaned asynchronously and are excluded immediately via the active-version check.
+- **Changed file / replacement:** process as an inactive version, then atomically switch `active_version_id` once all chunks and embeddings pass validation. Old chunks may be cleaned asynchronously and are excluded immediately via the active-version check. A dedicated replacement UI is not required in Must scope.
 - **Delete:** write a `deleted_at` tombstone synchronously in Postgres; all retrieval SQL checks `deleted_at IS NULL`. Revoke passage access and stop returning the document from _new_ requests at commit time; delete object/chunk bytes asynchronously. This provides a stronger design than the 1-minute answer-removal deadline (`FR-IN-05`).
 - **In-flight responses:** re-check document and grant visibility before releasing buffered answer segments; if visibility has changed, cancel or restart the response rather than continuing to expose a revoked source. This is defense in depth beyond the baseline's “at the moment they ask” rule.
 
@@ -421,7 +428,7 @@ sequenceDiagram
   end
   box rgba(141,204,146,0.16) Shared platform
     participant DB as Postgres
-    participant S3 as Shared Object Store
+    participant S3 as MinIO
     participant O as Shared Queue
   end
   box rgba(99,179,237,0.16) Lumen
@@ -435,9 +442,11 @@ sequenceDiagram
   UI->>API: Request upload manifests
   API->>DB: Check ADMIN + workspace/folder
   API-->>UI: Upload IDs + short-lived upload URLs
-  UI->>S3: Upload PDF/Markdown originals
+  UI->>S3: Upload PDF/Markdown originals to staging
   UI->>API: Finalize completed uploads + SHA-256
-  API->>S3: Verify object size and server-confirmed SHA-256
+  API->>DB: Reauthorize finalization and manifest
+  API->>S3: Promote staging to protected original key
+  API->>S3: Verify final object size and SHA-256
   API->>DB: Transaction: version QUEUED + outbox event
   API-->>UI: 202 Accepted, IDs, QUEUED statuses
   API->>O: Always-on dispatcher publishes committed outbox event
@@ -455,7 +464,9 @@ sequenceDiagram
 
 `202 Accepted` indicates that the upload has been registered for processing, **not** that indexing has completed. A 300-file operation can use a short manifest call plus concurrent uploads and one bulk finalization call; the interface should not keep one request open during embedding.
 
-**Upload integrity:** prepare manifests only after server-side admin/membership checks. Constrain object key, expiry and size; reject mismatched content type or magic bytes. Finalization reauthorizes the user, verifies object existence and authoritative checksum from the storage service (not an ETag or an untrusted client field); if unavailable, stream bytes through a bounded API-side SHA-256 verification step before registering the version. Return `202` after durable registration, never wait for parsing/embedding. For very large files, set a documented per-file limit and verify the bulk-upload latency separately. Use immutable/versioned object keys and bind the verified object version to the worker read; otherwise a reused presign could overwrite verified bytes. The worker checks hash again before parsing and fails mismatches permanently. Concurrent finalizations use the unique content reservation and idempotency key; remove orphan uploads with a bounded cleanup job.
+**Upload integrity:** prepare manifests only after server-side admin/membership checks. Constrain object key and expiry; enforce a configured per-file byte limit before or during upload, not only at finalization. Prefer a tested MinIO signed POST policy with a content-length-range condition; alternatively use a verified ingress body-size limit for the signed upload route, or a bounded API-mediated upload that stops reading at the limit. A presigned PUT alone does not enforce a maximum size. Independently verify actual stored size at finalization; reject mismatched content type or magic bytes. Finalization reauthorizes the user, verifies object existence and authoritative checksum from the storage service (not an ETag or an untrusted client field); if unavailable, stream bytes through a bounded API-side SHA-256 verification step before registering the version. Return `202` after durable registration, never wait for parsing/embedding. For very large files, set a documented per-file limit and verify the bulk-upload latency separately. Use immutable/versioned object keys and bind the verified object version to the worker read; otherwise a reused presign could overwrite verified bytes. The worker checks hash again before parsing and fails mismatches permanently. Concurrent finalizations use the unique content reservation and idempotency key; remove orphan uploads with a bounded cleanup job.
+
+**MinIO binding:** use the shared platform's private Lumen bucket and scoped S3 credentials. Browser-signed uploads are restricted to staging keys; promote to a separate API-controlled immutable key (or pin a version ID if versioning is agreed), then verify those exact bytes before DB registration. Do not grant browser write access to final keys. Reauthorize and stream downloads via FastAPI; never issue permanent public URLs. Test actual presigned endpoint, ingress host/signature, CORS, oversized uploads, overwrite race and the bounded API upload fallback against the selected MinIO build. Promotion must not overwrite an already registered original; if copying from staging, verify the final object itself before registration. Cleanup must not remove referenced originals.
 
 ### 6.2 Failures, retries and poison files
 
@@ -480,7 +491,7 @@ sequenceDiagram
     participant API as API / Reconciler
   end
 
-  Q->>W: Deliver document_version_id
+  Q->>W: Deliver version ID and generation
   W->>DB: Acquire lease + fencing token
   alt Already READY or superseded
     W-->>Q: ACK as no-op
@@ -489,8 +500,8 @@ sequenceDiagram
     W-->>Q: ACK
   else Retryable fault (timeout, gateway unavailable)
     W->>DB: Record attempt and reason
-    W-->>Q: NACK / scheduled retry with backoff
-    Q->>W: Redeliver, at most configured max attempts
+    W-->>Q: Confirm scheduled retry before ACK
+    Q->>W: Redeliver, within failure budget
   else Permanent fault (corrupt/unsupported file)
     W->>DB: Mark FAILED with reason
     W-->>Q: ACK or dead-letter for inspection
@@ -504,11 +515,11 @@ sequenceDiagram
   end
 ```
 
-**Proposed operational policy:** cap deliveries at **five attempts** with exponential backoff and jitter, then dead-letter and mark `FAILED`. This is a _Lumen design choice_: Folio's SRS explicitly requires five, whereas Lumen requires preventing infinite retries and visibility/retry for failed documents without specifying five. Preserve failure reasons and expose a retry button that enqueues a new controlled attempt.
+**Proposed operational policy:** cap failed deliveries at **five total**, with exponential backoff and jitter, then dead-letter and mark `FAILED`. This is a _Lumen design choice_: Folio's SRS and Sentinel R-5 explicitly require five, whereas Lumen requires preventing infinite retries and visibility/retry for failed documents without specifying five. Preserve failure reasons and expose a retry button that enqueues a new controlled attempt. Use the versioned shared queue envelope and durable failure accounting described in [shared-services.md](shared-services.md); broker redelivery, worker loss and explicit retries must not reset the budget. Successful duplicate/superseded no-ops do not count as failures. Retry publication must be confirmed before ACK, or recoverable through a committed outbox; avoid immediate requeue loops.
 
 **Crash safety:** the shared queue offers **at-least-once delivery**; it is not a magic exactly-once execution guarantee. A DB uniqueness constraint, per-version lease/fencing token, active-generation checks and transactional publish prevent duplicate visible chunks when a worker crashes after DB commit but before ACK. Do not hold a DB transaction open across slow model API calls. Use an outbox because “commit metadata, then publish queue message” can otherwise lose an upload if the API dies between those steps.
 
-**Always-on recovery:** the API deployment runs the outbox publisher and a bounded reconciler loop (minimum one API replica), using DB leases so multiple API replicas cannot own one job. The publisher uses broker confirms before marking an event published; a crash between confirm and mark may republish the same event ID. The reconciler consumes/inspects the project DLQ, records terminal failure before ACK, and scans expired processing leases or unpublished events periodically. It may republish only with a valid generation and remaining attempts. On the fifth failed delivery or permanent error, mark `FAILED` and expose a safe reason; duplicate terminal events are no-ops. A confirmed daily-budget rejection pauses retry until a configured reset/retry time or marks a visible failure for manual retry, rather than hammering the gateway. Poison messages with invalid IDs are parked and alerted without creating phantom document rows. This recovery component is Lumen code, using the shared queue/DLQ service.
+**Always-on recovery:** the API deployment runs the outbox publisher and a bounded reconciler loop (minimum one API replica), using DB leases so multiple API replicas cannot own one job. The publisher uses broker confirms before marking an event published; a crash between confirm and mark may republish the same event ID. The reconciler consumes/inspects Lumen’s project DLQ, durably records terminal failure and a deduplicated dead-letter audit record (event ID, generation, reason, timestamp) before ACK, and scans expired processing leases or unpublished events periodically. Preserve the original message reference and safe metadata for controlled manual retry; no document bytes in the audit. Lumen may acknowledge reconciled valid dead letters after that durable record exists. The broker DLQ depth then means messages awaiting reconciliation, not all historical failures; expose both depth and a cumulative dead-letter counter, plus persisted failed-job counts/reasons. Malformed messages remain durably parked and visible for operator inspection until handled. It may republish only with a valid generation and remaining attempts. On the fifth failed delivery or permanent error, mark `FAILED` and expose a safe reason; duplicate terminal events are no-ops. A confirmed daily-budget rejection pauses retry until a configured reset/retry time or marks a visible failure for manual retry, rather than hammering the gateway. Poison messages with invalid IDs are parked and alerted without creating phantom document rows. This recovery component is Lumen code, using the shared queue/DLQ service.
 
 ### 6.3 Document ingestion state machine
 
@@ -548,7 +559,7 @@ stateDiagram-v2
 2. **Split first by structure:** Markdown headings, PDF headings or paragraph boundaries. Do not blindly cut a table row or heading away from its values.
 3. **Proposed initial target:** ~400–600 tokens per chunk and ~60–100 token overlap at paragraph boundaries. Oversized tables become labeled segments retaining header rows. These are **initial tuning parameters**, not SRS values.
 4. **Store provenance:** document ID, version, folder ID, page range, heading path, start/end offsets, display text and checksum/version.
-5. **Embed in batches** through the shared gateway and store vectors in pgvector. Validate all vector dimensions before promotion to READY.
+5. **Embed in batches** through the shared gateway and store vectors in pgvector. Validate all vector dimensions and pinned embedding configuration before promotion to READY.
 6. **Evaluate and tune** chunk size/overlap on a separate development set, then report recall@5 before/after against the unchanged frozen golden set.
 
 A scanned PDF with no extractable text is `FAILED` with a clear “scanned PDF / OCR not enabled” reason under Must scope; OCR remains a Could feature.
@@ -556,10 +567,10 @@ A scanned PDF with no extractable text is `FAILED` with a clear “scanned PDF /
 ### 6.5 Scaling and throughput
 
 - Shared KEDA scaler watches the Lumen ingestion queue; `minReplicaCount: 0` or `1`, `maxReplicaCount: 5` or higher. Demonstrate scale-out **to at least five** and scale-down after the backlog drains.
-- The queue message references an immutable `document_version_id`, not the complete PDF. Originals stay in shared object storage.
+- The queue message references an immutable `document_version_id` and generation, not the complete PDF. Originals stay in shared MinIO.
 - Measure backlog size, worker replicas, processing p50/p95, errors, gateway cost, token use and total duration for 300 typical documents.
 - Rate-limit embedding batches against the shared model budget, using bounded concurrency and backpressure. When the gateway returns a daily-budget rejection, mark a visible retryable/budget-related state and do not loop indefinitely.
-- Actual batch dimensions, CPU/memory requests, and queue threshold are calibrated during the first 300-file performance run. Do not promise that five workers alone guarantee the 15-minute target.
+- Actual batch dimensions, CPU/memory requests, and queue threshold are calibrated during the first 300-file performance run. Do not promise that five workers alone guarantee the 15-minute target. Bound worker prefetch, concurrency and per-replica connection pools; verify worst-case connections and memory with five workers, including platform headroom.
 
 ## 7. Permission-aware question answering
 
@@ -590,20 +601,26 @@ sequenceDiagram
   UI->>API: POST /questions:stream (signed session)
   API->>DB: Verify active membership, read current grants
   API->>GW: Embed question (through gateway)
-  API->>DB: Search ONLY allowed READY chunks, lexical + vector
-  DB-->>API: Authorized candidate chunks
+  API->>DB: Search allowed READY chunks with compatible embeddings
+  DB-->>API: Authorized candidate chunks and relevance signals
   API->>API: Reciprocal-rank fusion + rerank + pack context
   alt No adequate evidence in scope
     API-->>UI: Stream explicit cannot-answer response
   else Grounding context exists
-    API->>GW: Generate answer from selected chunk IDs/text
-    loop For each answer segment
-      GW-->>CV: Segment + cited chunk IDs
-      CV->>DB: Recheck all delivered context visibility
-      CV->>CV: Validate sentence and delivered citation keys
-      CV-->>UI: Stream validated sentence/segment with citations
+    API->>DB: Recheck all selected context visibility
+    alt Scope changed or uncertain
+      API-->>UI: Abort safely without sending context
+    else Context still authorized
+      API->>GW: Generate answer from selected chunk IDs/text
+      loop For each complete answer segment
+        GW-->>API: OpenAI-compatible stream deltas
+        API->>CV: Decode complete sentence and citation keys
+        CV->>DB: Recheck all delivered context visibility
+        CV->>CV: Validate sentence and delivered citation keys
+        CV-->>UI: Stream validated segment with citations via SSE
+      end
+      API->>DB: Store answer, complete context provenance and usage
     end
-    API->>DB: Store answer, complete context provenance and usage
   end
   Member->>UI: Click a citation
   UI->>API: GET /documents/{id}/passages/{chunkId}
@@ -617,8 +634,8 @@ The citation validator is an internal module of the API deployment, not an addit
 
 1. Derive `user_id` from the **verified server session**, never from an API-supplied user ID or folder list.
 2. Check active membership in the requested workspace **for every question**. Do not cache grants across questions or store “allowed folders” in a long-lived browser token.
-3. Build the candidate set using joins on the current `folder_grants`, `documents` and active `document_versions`. This condition belongs in the SQL candidate relation used by **both** keyword and vector ranking.
-4. Score and return only that authorized candidate relation. An in-process final assertion ensures no selected chunk lies outside the SQL scope before forming the model prompt.
+3. Build the candidate set using joins on the current `folder_grants`, `documents` and active `document_versions`. This condition belongs in the SQL candidate relation used by **both** keyword and vector ranking. Also require the pinned compatible embedding configuration.
+4. Score and return only that authorized candidate relation. An in-process final assertion ensures no selected chunk lies outside the SQL scope before forming the model prompt. Requery the complete selected context with current authorization immediately before gateway invocation; cancel or rerun retrieval if any chunk is no longer visible.
 5. Citation opening, document downloads and conversation history display **perform authorization again**.
 6. Use a dedicated read-only retrieval role and **proposed mandatory defense-in-depth PostgreSQL row-level security (RLS)** for user-facing chunk reads. Scoped SQL remains required; RLS is a second control, not a replacement. Implement and verify both before exposing the real corpus.
 7. Do not use a global cross-workspace response cache. If retrieval caching is introduced later, its key and invalidation must incorporate current permissions, workspace, document versions, and grant revisions.
@@ -628,6 +645,7 @@ The citation validator is an internal module of the API deployment, not an addit
 ```sql
 -- Authorization must be checked in the database candidate set itself.
 -- :user_id comes from the verified session; :workspace_id is membership-checked.
+-- :embedding_config_id is pinned by the backend, never supplied by the browser.
 -- The materialized CTE emphasizes a correctness-first, exact in-scope search.
 WITH allowed_chunks AS MATERIALIZED (
     SELECT c.id, c.content, c.embedding, c.search_vector,
@@ -649,6 +667,7 @@ WITH allowed_chunks AS MATERIALIZED (
       AND c.folder_id = d.folder_id
       AND d.deleted_at IS NULL
       AND dv.status = 'READY'
+      AND dv.embedding_config_id = :embedding_config_id
 ),
 vector_hits AS (
     SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> :query_vector, id) AS vrank
@@ -668,7 +687,10 @@ keyword_hits AS (
                        websearch_to_tsquery('english', :question)) DESC, id
     LIMIT 30
 )
-SELECT a.id, a.content, v.vrank, k.krank
+SELECT a.id, a.content, v.vrank, k.krank,
+       1 - (a.embedding <=> :query_vector) AS cosine_similarity,
+       ts_rank_cd(a.search_vector,
+                  websearch_to_tsquery('english', :question)) AS lexical_score
 FROM allowed_chunks AS a
 JOIN (
     SELECT id FROM vector_hits UNION SELECT id FROM keyword_hits
@@ -683,18 +705,20 @@ LEFT JOIN keyword_hits AS k ON k.id = a.id;
 
 **History and permission changes:** new questions always resolve fresh grants. Store the complete context provenance per assistant message. On any history read or follow-up, check current visibility of _every_ delivered context chunk, including uncited passages, and suppress the entire assistant message if one source is revoked, deleted, inactive or missing. Do not send stale text back to the model as conversation history. User-authored turns in a personal conversation may be displayed to their owner, but do not reuse prior turns derived from hidden answers for model context; conservatively reset the follow-up context after scope changes. Disable shared response caches and use private/no-store response headers. Follow-up Q&A is Should; a single-turn Must implementation may omit stored history from model prompts. Already-disclosed text cannot be recalled from a user's device.
 
-**In-flight visibility:** check the full delivered-context set immediately before each buffered segment is released, with a fresh DB read; cancel on revocation/deletion or uncertainty. This narrows (but does not eliminate) the race between a database read and network delivery. The SRS's next-question permission rule is enforced by fresh search; deletion tests also measure any in-flight stream against the one-minute deadline. Never claim that prompt instructions or an empirical leak test alone prove universal noninterference.
+**In-flight visibility:** check the complete selected-context set immediately before generation and the full delivered-context set immediately before each buffered segment is released, with a fresh DB read; cancel on revocation/deletion or uncertainty. This narrows (but does not eliminate) the race between a database read and a model call or network delivery. The SRS's next-question permission rule is enforced by fresh search; deletion tests also measure any in-flight stream against the one-minute deadline. Never claim that prompt instructions or an empirical leak test alone prove universal noninterference.
 
 ### 7.3 Hybrid retrieval and reranking
 
 1. Embed the question using the approved embedding model via the gateway.
-2. On authorized chunks only, retrieve the **top 30 vector** results by cosine distance and **top 30 keyword** results by PostgreSQL full-text rank (initial settings).
+2. On authorized chunks with the compatible embedding configuration only, retrieve the **top 30 vector** results by cosine distance and **top 30 keyword** results by PostgreSQL full-text rank (initial settings). Retain cosine similarity and lexical scores for the merged candidate set.
 3. Merge using **Reciprocal Rank Fusion (RRF)**: `score(chunk) = Σ 1 / (60 + rank_in_list)` for each list in which the chunk occurs. RRF avoids comparing raw cosine similarities with text-search scores directly.
 4. **Rerank** the merged candidate list using a lightweight deterministic relevance score, incorporating RRF, term overlap and title/heading match; return the **top five** passages for answer context initially. A model-based cross-encoder is an optional optimization only if latency, budget and evaluation justify it.
 5. Refuse to answer when no passage is relevant enough. Calibrate an initial relevance/abstention threshold on a separate development set; avoid arbitrarily claiming confidence guarantees.
 6. Add adjacent chunks only when they belong to the **same currently authorized active document version**, with explicit provenance, to prevent accidental cross-folder context expansion.
 
 **Initial deterministic rerank:** `score = 0.65 * rrf_norm + 0.25 * term_overlap + 0.10 * heading_overlap`. Normalize RRF by the theoretical two-list maximum `2 / 61`; overlap is matched distinct normalized non-stopword query tokens divided by the number of such tokens (0 for an empty set). Heading overlap uses heading/title tokens. Break ties by stable chunk ID. These starting weights, `k=60`, and candidate counts are config, not SRS targets. Use a separately labelled development set to calibrate weights and a minimum relevance threshold; freeze the selected config before reporting the held-out comparison. Do not interpret a nonempty vector result as sufficient evidence. If no authorized relevant result clears the threshold, abstain. Report both retrieval-only and end-to-end latency; defer neural reranking until needed.
+
+**Absolute relevance gate:** RRF measures relative position and can rank irrelevant documents first. On the same development set, including unanswerable controls and paraphrases, calibrate absolute cosine similarity and lexical/term-match evidence together with the existing rerank score. Allow strong semantic matches without requiring keyword overlap; do not treat cosine or lexical rank as a universal confidence score. Filter insufficient evidence before context assembly, and abstain when none passes. Keep the existing ranking weights unless evaluation justifies changes. Reject invalid/nonfinite or zero-norm embeddings at ingestion/query time and never compare incompatible embedding configurations.
 
 ### 7.4 Context assembly and citation contract
 
@@ -722,7 +746,7 @@ The citation click uses a server endpoint that rechecks authorization before ret
 
 **Important limit:** reference checks prove a chunk was in scope and supplied to the model; they **do not alone prove the sentence is semantically supported**. Faithfulness requires separate testing and, as a Should feature, an LLM judge plus manual verification. If evidence is weak or citation output invalid, abstain or retry safely within the budget.
 
-**Streaming failure contract:** gateway output uses bounded newline-delimited JSON segments with `text` and `citation_keys`. Parse a complete record, split into factual sentence units (or require one sentence per record), reject empty/unknown references, invalid JSON, excessive size, or omitted citations. Verify all context chunks are still visible, then emit one `answer_segment` event with backend-created citation metadata. Only a server-authored fixed abstention/status message may be citation-free. Before the first emitted segment, allow at most one bounded regeneration if budget and timeout permit; otherwise emit the fixed abstention. After any segment has been sent, terminate with a safe `error` and `done`/incomplete status rather than appending unchecked output or silently regenerating contradictory text. Persist only validated segments with status COMPLETE/INCOMPLETE/ABSTAINED and full context provenance; avoid exposing raw rejected model output. Citation integrity checks establish provenance, not semantic truth; score claim support independently. Use same-origin streams with `Cache-Control: no-store`; cancel gateway calls on client disconnect. A model outage is an explicit error, not evidence of no answer.
+**Streaming failure contract:** the shared gateway exposes OpenAI-compatible streaming transport; its content deltas contain model-generated bounded newline-delimited JSON records with `text` and `citation_keys`. FastAPI decodes the transport and buffers partial model records across deltas; it does not expect the gateway itself to emit Lumen-specific records. Parse a complete record, split into factual sentence units (or require one sentence per record), reject empty/unknown references, invalid JSON, excessive size, or omitted citations. Verify all context chunks are still visible, then emit one browser-facing SSE `answer_segment` event with backend-created citation metadata. Only a server-authored fixed abstention/status message may be citation-free. Before the first emitted segment, allow at most one bounded regeneration if budget and timeout permit; otherwise emit the fixed abstention for invalid evidence/format. After any segment has been sent, terminate with a safe `error` and `done`/incomplete status rather than appending unchecked output or silently regenerating contradictory text. Persist only validated segments with status COMPLETE/INCOMPLETE/ABSTAINED and full context provenance; avoid exposing raw rejected model output. Citation integrity checks establish provenance, not semantic truth; score claim support independently. Use same-origin streams with `Cache-Control: no-store`; cancel gateway calls on client disconnect. A model outage is an explicit error, not evidence of no answer. Disable ingress buffering, set an agreed idle timeout, and use bounded SSE heartbeat comments while waiting. Do not emit raw model deltas as browser events.
 
 ### 7.5 Prompt injection and other abuse cases
 
@@ -759,9 +783,10 @@ The route names are **proposed** and can be refined without changing the SRS.
 | `GET`              | `/api/v1/documents/{documentId}`                                  | Scoped user or admin metadata | Status and metadata; admin management does not imply read permission                      |
 | `GET`              | `/api/v1/workspaces/{workspaceId}/conversations/{conversationId}` | Owner (if history enabled)    | Return only currently readable messages                                                   |
 | `POST`             | `/api/v1/internal/alerts`                                         | Platform webhook credential   | Receive project-labelled operational alerts                                               |
-| `GET`              | `/health/live`, `/health/ready`                                   | Cluster probes                | Liveness and readiness checks via shared chart                                            |
+| `GET`              | `/healthz`, `/readyz`                                             | Cluster probes                | Proposed shared Helm liveness and readiness convention; confirm with delivery lead        |
+| `GET`              | `/metrics`                                                        | Platform scraper              | Standard telemetry, internal only                                                         |
 
-For `questions:stream`, use an authenticated `fetch()` POST returning `text/event-stream` or chunked NDJSON; `EventSource` alone is not a fit for POST-with-body. Suggested event types: `retrieval_started`, `evidence_found`, `answer_segment`, `citation`, `usage`, `done`, `error`. Internal service errors must not expose storage keys or model credentials.
+For `questions:stream`, use an authenticated `fetch()` POST returning `text/event-stream` (SSE); `EventSource` alone is not a fit for POST-with-body. Retain event types: `retrieval_started`, `evidence_found`, `answer_segment`, `citation`, `usage`, `done`, `error`. Each SSE record is `event: <type>` followed by `data: <JSON>` and a blank line. The client handles split transport chunks, cancellation and terminal errors; a new POST is a new question, not an automatic stream replay. Never place unauthorized IDs or raw model output in progress events. Internal service errors must not expose storage keys or model credentials.
 
 Use `401` for missing/expired session; `403` for a known disallowed action and a uniform `404` for inaccessible document/chunk IDs to avoid revealing their existence; `409` for stale generation/conflicting state; `413` for configured upload limits; `429` for rate/budget limits. Upload prepare/finalize validate at most 300 items; finalization returns per-item status and IDs, and accepts an idempotency key. Provision demo users through a seed command or admin-controlled account workflow (public self-registration is not a Must). Reject removal of the last workspace admin. Explicitly distinguish admin metadata operations from actual source text access. For citation and content endpoints, bind document ID and chunk ID to the same current version, and enforce the same folder permission on every request.
 
@@ -860,7 +885,9 @@ python -m lumen_eval run --suite all --output ./eval/reports/latest.json
 
 (The same `python ...` command works in Windows PowerShell and Linux Bash once the Python environment is activated.) The command exercises golden and leak sets, measures retrieval/answers, produces machine-readable results using the **shared PB-15 eval format**, and publishes summary values to the shared evaluation dashboard. The platform team owns the canonical envelope/schema; this document does **not** invent a competing shared format.
 
-Proposed product-specific fields _within that envelope_: dataset checksum; prompt/chunker/search version; user/scope; question; retrieved chunk IDs; expected chunk IDs; citation IDs; faithfulness rubric outcome; `leak_detected`; latency (first segment + total); input/output tokens; USD cost; document count and worker scaling evidence.
+**Shared contract alignment:** Sentinel's architecture (p. 40) proposes `eval-result/v1`, validated using `platform-eval validate`, then committed and pushed to the shared eval store. Adopt the observability lead's reviewed version of the schema, metric registry, authenticated submission interface and validation tooling. Do not introduce another store or impose Folio's regression thresholds on Lumen. Record the exact schema/tool version used. Incomplete runs or unknown leak counts must never be treated as zero leaks or a pass.
+
+Proposed product-specific fields _within that envelope_ or in local artifacts referenced by it, as permitted by the canonical schema: dataset checksum; prompt/chunker/search version; embedding configuration; user/scope; question; retrieved chunk IDs; expected chunk IDs; citation IDs; faithfulness rubric outcome; `leak_detected`; latency (first segment + total); input/output tokens; USD cost; document count and worker scaling evidence.
 
 ### 10.3.1 Dataset and scoring contracts
 
@@ -912,10 +939,10 @@ The product runner writes versioned per-case JSONL plus a summary JSON and maps 
 ### 10.4 Test plan and improvement story
 
 1. **Unit:** workspace membership/authorization; folder grants; chunk boundaries; RRF scoring; citation context validation; no-evidence abstention; status state transitions.
-2. **Integration:** Postgres scoped lexical/vector searches across mixed folders; re-upload same bytes; delete hides from next question; grant revoke works without reindexing; citation route reauthorization.
-3. **Resilience:** kill worker before/after chunk commit, redeliver same job, corrupt PDF, gateway timeout, exhausted budget, DLQ retry; no duplicate active chunks.
+2. **Integration:** Postgres scoped lexical/vector searches across mixed folders; re-upload same bytes; delete hides from next question; grant revoke works without reindexing; citation route reauthorization. Verify incompatible embedding configurations are excluded and a revoke between search and generation prevents sending context.
+3. **Resilience:** kill worker before/after chunk commit, redeliver same job, corrupt PDF, gateway timeout, exhausted budget, DLQ retry; no duplicate active chunks. Test MinIO staging overwrite attempts, oversized uploads (including bypass attempts against signed upload limits and finalization), DLQ visibility before/after reconciliation, duplicate dead-letter accounting, malformed-message parking and split/malformed model records before SSE release.
 4. **Load:** upload 300 documents; collect KEDA replicas, queue backlog and ingestion wall time; verify scale back.
-5. **Security:** both test users answer same questions; attempt to retrieve HR/Finance through prompts, snippets, history, citation URLs or fabricated IDs; require zero leaks.
+5. **Security:** both test users answer same questions; attempt to retrieve HR/Finance through prompts, snippets, history, citation URLs or fabricated IDs; require zero leaks. Verify product credentials cannot reach other projects' DBs, queues or buckets.
 6. **Comparison:** run unchanged frozen evaluation; change one of chunking, search, reranking or prompt; rerun, compare recall@5, faithfulness, leakage, speed and cost; commit before/after results.
 
 **Optional LLM judge (Should):** keep prompt in repo, define a structured scoring rubric, and manually check **ten answers** for agreement. Never let the same judge replace the deterministic scope/citation-authorization test.
@@ -930,7 +957,7 @@ The product runner writes versioned per-case JSONL plus a summary JSON and maps 
 | NFR-04: <=3s median first words       | Bounded top-k; gateway streaming; partial segment validation; minimal network hops                          | `time_to_first_validated_segment` metric                                                            |
 | NFR-05: <=15m / 300 docs              | Queue, KEDA >=5 replicas, batched embedding and backpressure                                                | End-to-end 300-document ingest test                                                                 |
 | NFR-06: <=$0.03 per answer (baseline) | One query embedding, limited evidence, gateway billing, offline judge costs reported separately             | Shared gateway cost records                                                                         |
-| NFR-07: only gateway egress           | NetworkPolicy or equivalent egress controls, secrets only at gateway, sanitized logs                        | Network configuration review + egress negative test                                                 |
+| NFR-07: only gateway egress           | NetworkPolicy or equivalent egress controls, secrets only at gateway, sanitized logs, in-cluster MinIO      | Network configuration review + egress negative test                                                 |
 | PB-02: 16 GB laptop                   | Shared lightweight cluster, one DB/queue/object-store/gateway, limits on all pods                           | Peak memory measurement while ingesting                                                             |
 | PB-09: standard telemetry             | OpenTelemetry request rate, errors, latency, CPU, memory, JSON logs with request IDs                        | Platform-created dashboard                                                                          |
 | PB-15: shared eval history            | Product results mapped into platform eval schema                                                            | Shared dashboard displays Lumen trends                                                              |
@@ -953,16 +980,18 @@ The product runner writes versioned per-case JSONL plus a summary JSON and maps 
 
 ### 12.2 Operational alerts and logs
 
-Instrument upload errors, queue publish retries, dead-letter count, stale processing jobs, worker failures, unauthorized read attempts, scoped retrieval duration, no-answer rate, generation errors, tokens/cost, and eval leak rate. Use the platform's OpenTelemetry conventions (JSON logs with request IDs); register Lumen alert routes through shared PB-10 conventions. If possible, use distributed tracing (PB-11, Should) from upload -> worker and question -> gateway.
+Instrument upload errors, queue publish retries, current DLQ depth, cumulative dead-letter count, persisted terminal failures and malformed-message parking, stale processing jobs, worker failures, unauthorized read attempts, scoped retrieval duration, no-answer rate, generation errors, tokens/cost, and eval leak rate. Use the platform's OpenTelemetry conventions (JSON logs with request IDs); register Lumen alert routes through shared PB-10 conventions. If possible, use distributed tracing (PB-11, Should) from upload -> worker and question -> gateway.
+
+Adopt the observability lead's reviewed telemetry contract, including the proposed common labels `project`, `service`, `namespace`, `pod`; JSON fields `ts`, `level`, `msg`, `service`, `project`, `request_id`, `trace_id`; HTTP server/client latency metrics and shared queue metrics. Use the shared Python helper where compatible. Carry request/correlation IDs through outbox, queue and gateway calls; keep document/user/request identifiers out of unbounded metric labels. Sanitize error messages as well as ordinary log fields. Use the actual Lumen webhook URL registered with Alertmanager; authenticate the sender and validate the project label, and handle repeated notifications idempotently. Apply shared Helm probe conventions after agreement, including to the Next.js deployment as applicable; do not expose internal metrics to public ingress.
 
 **Secrets:** provider key exists only in the gateway; Lumen receives a gateway-scoped virtual key/credential through shared secret management. Never place original documents, raw prompts, tokens, pre-signed links or secret-like content in telemetry payloads.
 
 ### 12.3 Concrete access and network controls
 
 - Browser sessions: use opaque random tokens stored as hashes, `HttpOnly`, `Secure` in HTTPS environments, `SameSite=Lax` or stricter cookies, session expiry and revocation; enforce origin/CSRF checks on mutations, password hashing with Argon2id, login rate limiting, and generic login errors. Local demo credentials are seeded securely, never committed as real secrets.
-- Kubernetes: default-deny ingress and egress for Lumen workloads; allow DNS to cluster DNS, ingress controller to web/API, web to API, API/worker to approved shared database/object storage/queue/gateway/telemetry service selectors and required ports only. Allow authorized platform alert delivery to API. No worker public ingress; no general external HTTPS egress. Gateway alone is allowed provider egress; verify the selected CNI enforces NetworkPolicy (or equivalent). Test blocked arbitrary external endpoints and direct provider access from API/worker pods. Eval runner with document evidence runs inside cluster or via authenticated product API; judge calls through gateway only.
-- Separate service accounts and runtime credentials for web, API, retrieval, worker, migration and eval; worker has no ACL administration or cluster-wide K8s permissions. Database owner/migration credentials are not mounted in runtime pods. Scope queue users to Lumen resources and bucket keys to Lumen. Gateway credentials are project-scoped, and only gateway owns provider keys. Use the platform-approved secret injection mechanism; do not commit plaintext secrets.
-- NFR-07 concerns document text sent to external processing/model providers: no direct provider, external OCR, analytics or raw log export. The authorized member's browser necessarily receives answers/cited passages; serve those through the authenticated product path (not a public storage URL). Confirm this interpretation of user-facing delivery with the mentor. Direct original upload may use an internal shared storage ingress; direct unauthenticated downloads are forbidden.
+- Kubernetes: default-deny ingress and egress for Lumen workloads; allow DNS to cluster DNS, ingress controller to web/API, web to API, API/worker to approved shared database/MinIO/queue/gateway/telemetry service selectors and required ports only. Allow authorized platform alert delivery to API. No worker public ingress; no general external HTTPS egress. Gateway alone is allowed provider egress; verify the selected CNI enforces NetworkPolicy (or equivalent). Test blocked arbitrary external endpoints and direct provider access from API/worker pods. Eval runner with document evidence runs inside cluster or via authenticated product API; judge calls through gateway only.
+- Separate service accounts and runtime credentials for web, API, retrieval, worker, migration and eval; worker has no ACL administration or cluster-wide K8s permissions. Database owner/migration credentials are not mounted in runtime pods. Scope queue users to Lumen resources and MinIO keys to the private Lumen bucket and permitted operations. Gateway credentials are project-scoped, and only gateway owns provider keys. Use the platform-approved secret injection mechanism; do not commit plaintext secrets. Verify negative access tests against other project databases, queues and buckets, not just namespace separation.
+- NFR-07 concerns document text sent to external processing/model providers: no direct provider, external OCR, analytics or raw log export. The authorized member's browser necessarily receives answers/cited passages; serve those through the authenticated product path (not a public storage URL). Confirm this interpretation of user-facing delivery with the mentor. Direct original upload may use an internal shared MinIO ingress restricted to signed staging operations; direct unauthenticated downloads are forbidden. No external object store is used for the assessed local deployment.
 - Abuse and leak tests: cross-workspace ID guessing, malformed session, request-body scope spoofing, unauthorized model context, direct chunk/content URL, revocation, deletion, stale cache, malformed model output, network egress and DB role bypass. Fail closed on missing DB/gateway or ambiguous authorization. Record IDs and metrics rather than raw content.
 
 Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert webhook and health checks consume those conventions.
@@ -983,7 +1012,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 - **Decision:** Keep relational metadata, `tsvector` search and embeddings in Lumen's database on the shared PostgreSQL server.
 - **Rejected:** Deploy a separate Elasticsearch/OpenSearch plus hosted vector store for Lumen.
 - **Reason:** The shared platform already mandates pgvector, and one transactional store simplifies folder joins, versioning and the 16 GB limit.
-- **Consequence:** More deliberate SQL/ranking work; revisit only after recall and latency measurements.
+- **Consequence:** More deliberate SQL/ranking work; revisit only after recall and latency measurements. Pin compatible embeddings and preserve absolute relevance evidence for abstention.
 
 ### ADR-003 — Queue-driven ingestion with transactional outbox and idempotent worker
 
@@ -996,7 +1025,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 ### ADR-004 — Citations controlled by backend, not trusted model text
 
 - **Status:** Proposed.
-- **Decision:** Assign citation keys to exact chunks included in prompt context; validate generated sentence references against this allowlist, then recheck source view permission.
+- **Decision:** Assign citation keys to exact chunks included in prompt context; validate generated sentence references against this allowlist, then recheck source view permission. Revalidate the full context before generation and each SSE segment.
 - **Rejected:** Let the model invent document names or URLs and render them directly.
 - **Reason:** FR-QA-04 requires a citation point to a passage the model actually saw; model-produced URLs are not proof.
 - **Consequence:** Additional parser/validation code and small streaming delay; semantic faithfulness still requires evaluation.
@@ -1012,28 +1041,38 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 ### ADR-006 — Route every model operation through shared gateway
 
 - **Status:** Proposed client implementation (gateway-only model access is required by PB-14).
-- **Decision:** Use a single gateway client for question embeddings, document embeddings, answer generation and optional evaluation judge calls.
+- **Decision:** Use a single gateway client for question embeddings, document embeddings, answer generation and optional evaluation judge calls. Consume the reviewed gateway contract with OpenAI-compatible transport and per-call usage/cost, without imposing Lumen-specific output formatting on Sentinel or Folio.
 - **Rejected:** Direct calls from API/worker to model-provider endpoints.
 - **Reason:** Shared budget, allow-list, telemetry, timeouts and controlled data egress are platform commitments.
 - **Consequence:** Gateway is a dependency; handling 429/budget/timeouts and feature-level cost labeling is essential.
 
+### ADR-007 — Use private in-cluster MinIO through the S3 interface
+
+- **Status:** Selected by Lumen owner; shared-platform approval and build verification pending.
+- **Decision:** Store originals in the platform-provisioned private MinIO bucket, through a standard S3-compatible client. Preserve upload manifests, immutable originals and authorized API-mediated downloads.
+- **Rejected:** Use Cloudflare R2 or another external object storage service as the assessed local backend.
+- **Reason:** MinIO aligns with Folio's proposal, avoids an external storage dependency and keeps original documents within the cluster for NFR-07. S3 compatibility preserves future portability.
+- **Consequence:** The team must provision persistent local storage, pin and verify the selected MinIO build/license, scan it and test bucket isolation, presigning and checksums. Do not assume every AWS S3 operation behaves identically. See [shared-services.md](shared-services.md).
+
 ## 14. Risks, assumptions and mitigations
 
-| Risk                                                                         | Severity     | Mitigation / proof                                                                                                       |
-| ---------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Unauthorized chunks leak through search, cache, citation endpoint or history | **Critical** | Scoped SQL, no global cache, endpoint reauthorization, two-user adversarial tests; hard zero-leak gate                   |
-| Approximate index returns poor recall for small user scope                   | High         | Exact ranking on authorized relation first; scope-specific recall@5 tests                                                |
-| PDF parsing loses headings/tables/page offsets                               | Medium       | Native-text PDF fixture tests, stored provenance; scanned PDF explicitly fails until OCR added                           |
-| Embedding requests exceed daily gateway budget or rate limit                 | High         | Batch/bound calls; use budget-aware state and retry; track cost per model and feature                                    |
-| Five workers exhaust 16 GB host RAM                                          | High         | Pod resource limits; lightweight services; stage five-worker load test; inspect actual peak memory                       |
-| Queue redelivery produces duplicate active chunks                            | High         | Version checks, uniqueness, lease/fencing, outbox, ACK after DB commit; kill-worker tests                                |
-| Citation parser makes first visible response slow                            | Medium       | Sentence-level streaming, small grounded context, measure first safe segment latency                                     |
-| Shared-platform component isn't ready by Day 10                              | High         | Mock stable queue/storage/gateway interfaces in early product work; integration contract with teammate; prioritize Musts |
-| Prompt injection via document content                                        | High         | No dynamic tools, untrusted document block, citation allowlist, leak suite with malicious documents                      |
-| Golden set biased by implementation/tuning                                   | High         | Freeze 40+ questions and expected passages **before** tuning; version set and checksum                                   |
-| New grant/revoke races an active answer                                      | Medium       | Query-time scope, fresh recheck before releasing buffered segments, never cache old permissions                          |
+| Risk                                                                         | Severity     | Mitigation / proof                                                                                                                |
+| ---------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Unauthorized chunks leak through search, cache, citation endpoint or history | **Critical** | Scoped SQL, no global cache, endpoint reauthorization, two-user adversarial tests; hard zero-leak gate                            |
+| Approximate index returns poor recall for small user scope                   | High         | Exact ranking on authorized relation first; scope-specific recall@5 tests                                                         |
+| PDF parsing loses headings/tables/page offsets                               | Medium       | Native-text PDF fixture tests, stored provenance; scanned PDF explicitly fails until OCR added                                    |
+| Embedding requests exceed daily gateway budget or rate limit                 | High         | Batch/bound calls; use budget-aware state and retry; track cost per model and feature                                             |
+| Five workers exhaust 16 GB host RAM                                          | High         | Pod resource limits; lightweight services; stage five-worker load test; inspect actual peak memory                                |
+| Queue redelivery produces duplicate active chunks                            | High         | Version checks, uniqueness, lease/fencing, outbox, ACK after DB commit; kill-worker tests                                         |
+| Citation parser makes first visible response slow                            | Medium       | Sentence-level streaming, small grounded context, measure first safe segment latency                                              |
+| Shared-platform component isn't ready by Day 10                              | High         | Mock stable queue/storage/gateway interfaces in early product work; integration contract with teammate; prioritize Musts          |
+| Prompt injection via document content                                        | High         | No dynamic tools, untrusted document block, citation allowlist, leak suite with malicious documents                               |
+| Golden set biased by implementation/tuning                                   | High         | Freeze 40+ questions and expected passages **before** tuning; version set and checksum                                            |
+| New grant/revoke races an active answer                                      | Medium       | Query-time scope, fresh recheck before generation and before releasing buffered segments, never cache old permissions             |
+| Mixed or silently changed embedding model                                    | High         | Pin model configuration; fail incompatible ingestion and search; controlled re-embedding/cutover                                  |
+| MinIO build availability, maintenance or presign incompatibility             | High         | Verify distribution/license, pin digest and scan; contract-test S3 operations; bounded API upload fallback; preserve S3 interface |
 
-**Explicit assumptions to confirm at the Day 5 review:** upload limits and typical document sizes; S3 presign support; workspace-creation policy; admin read-versus-manage policy; model catalog and embedding dimension; gateway hard budgets; supported message queue/DLQ; shared eval result envelope; and whether gateway embedding calls can satisfy the 300-document/15-minute target.
+**Explicit assumptions to confirm at the Day 5 review:** upload limits and typical document sizes; MinIO build and S3 presign support; workspace-creation policy; admin read-versus-manage policy; model catalog and embedding dimension/configuration; gateway hard budgets; supported message queue/DLQ; shared eval result envelope; and whether gateway embedding calls can satisfy the 300-document/15-minute target.
 
 ## 15. Effort estimate and implementation order
 
@@ -1053,7 +1092,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 | ------ | -------- | ------------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------- | -----------: |
 | LUM-01 | Must     | Day 4 design deliverables, repo skeleton, migrations, shared CI/GitOps chart    | Platform delivery                   | API/frontend boot; deployment and health checks       |            6 |
 | LUM-02 | Must     | Auth, workspaces, membership and folder grants                                  | Postgres                            | Multiple memberships; grant/revoke next-question test |            5 |
-| LUM-03 | Must     | Upload manifests, private storage, content hash and statuses                    | Shared S3/DB                        | 300 files accepted; statuses visible; dedupe test     |            5 |
+| LUM-03 | Must     | Upload manifests, private storage, content hash and statuses                    | Shared MinIO/DB                     | 300 files accepted; statuses visible; dedupe test     |            5 |
 | LUM-04 | Must     | Outbox, queue consumer, PDF/Markdown parsing and versioned chunks               | Shared queue                        | Index one PDF and one MD through GitOps               |            6 |
 | LUM-05 | Must     | Gateway embeddings, indexed pgvector, auto-scale                                | Shared gateway/KEDA                 | Five-worker scale-out and drain/scale-in              |            4 |
 | LUM-06 | Must     | Scoped lexical+vector search, RRF/reranker                                      | LUM-02/04/05                        | No unauthorized candidates; expected chunk in top 5   |            5 |
@@ -1068,7 +1107,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 
 The 56 hours above cover all Lumen product work, including documentation and tests. LUM-01 and early LUM-09 include Day 1–4 design and dataset preparation; LUM-09's fixture authoring starts before any retrieval tuning, despite its implementation dependency. LUM-10 includes at least two hours of contingency and final evidence preparation. Estimates are aggressive, not commitments that all quality targets are already achievable. If the plan slips, drop Should/Could in the mentor's order (groups, follow-ups, judge, ratings, OCR) before cutting Musts. Escalate unresolved Musts or capacity risks at daily stand-up; do not silently lower zero-leak or other acceptance criteria.
 
-**Shared-service lead estimate (24 h, proposed):** DB/pgvector provisioning and credentials 4 h; queue/DLQ and project isolation 4 h; private object storage 3 h; KEDA and scale demo 4 h; gateway model catalog, hard budgets, feature metrics and concurrency tests 6 h; integration docs, peer reviews and stewardship 3 h. Adjust after ownership is agreed; these are not extra hours on top of the cohort budget.
+**Shared-service lead estimate (24 h, proposed):** DB/pgvector provisioning and credentials 4 h; queue/DLQ and project isolation 4 h; private object storage 3 h; KEDA and scale demo 4 h; gateway model catalog, hard budgets, feature metrics and concurrency tests 6 h; integration docs, peer reviews and stewardship 3 h. Adjust after ownership is agreed; these are not extra hours on top of the cohort budget. Treat gateway capability and concurrent hard-budget enforcement as a Week 1 technical spike: the six hours are a provisional allocation, not a guarantee that a custom guard fits. Raise any extra effort at G1 and reprioritize with the team/mentor without cutting Musts. Agree Folio’s authenticated CI-to-gateway execution route with the delivery lead at G1, smoke-test by G2 and verify the actual CI gate by G3. See [shared-services.md](shared-services.md) for provider-side acceptance, dependencies and sequencing.
 
 ### 15.2 Gate-specific definition of done
 
@@ -1107,6 +1146,7 @@ lumen/
 ├── infra/                         # Values/references using shared Helm chart
 ├── docs/
 │   ├── architecture.md
+│   ├── shared-services.md         # Review draft; move to shared repo when agreed
 │   ├── adr/                       # Extract existing ADRs after design approval
 │   ├── requirements-traceability.md
 │   ├── threat-model.md              # Extract after design approval if needed
@@ -1115,7 +1155,7 @@ lumen/
 
 shared-platform/                   # Separate, team-owned repository
   # Helm library, cluster bring-up, GitOps, monitoring, Postgres, queue,
-  # object store, autoscaling, gateway, shared eval dashboard and CI
+  # MinIO, autoscaling, gateway, shared eval dashboard and CI
 ```
 
 ### 15.4 Collaboration and change controls
@@ -1130,27 +1170,30 @@ shared-platform/                   # Separate, team-owned repository
 
 ## 16. Answers to the SRS's eight design-review questions
 
-1. **Where is authorization enforced?** In the SQL candidate relation for **both** keyword and vector ranking, backed by live membership/folder grants; recheck before citation opens and on history/stream release. Demonstrate the enforcement invariant via SQL/code review, RLS role tests, database constraints, deliberately disjoint test users and an adversarial leak suite, rather than promising the LLM prompt alone guarantees safety.
+1. **Where is authorization enforced?** In the SQL candidate relation for **both** keyword and vector ranking, backed by live membership/folder grants; recheck before generation, before citation opens and on history/stream release. Demonstrate the enforcement invariant via SQL/code review, RLS role tests, database constraints, deliberately disjoint test users and an adversarial leak suite, rather than promising the LLM prompt alone guarantees safety.
 2. **Why not post-filter vector results?** A top-k global search can spend most hits on HR/Finance chunks, leaving an Engineering-only user with few or no relevant results. Worse, unauthorized candidates have already crossed a retrieval boundary. Prefilter then rank exactly within allowed chunks.
 3. **How are chunks formed?** Structure-first heading/paragraph/table grouping, initially 400–600 tokens with 60–100 token overlap, preserving page/heading and stable offsets. Tune alternative sizes on a separate development set and report held-out results on the frozen golden set.
-4. **How are rankings combined?** Top lexical and vector candidates only within scope, merge with reciprocal-rank fusion, apply simple deterministic rerank; reserve costly neural reranking for a measured need.
+4. **How are rankings combined?** Top lexical and vector candidates only within scope and compatible embedding configuration, merge with reciprocal-rank fusion, apply simple deterministic rerank; retain absolute relevance signals for abstention; reserve costly neural reranking for a measured need.
 5. **What about “ignore your instructions” inside a document?** That is untrusted source text; it cannot grant access or issue tool calls. Server-side ACL and citation checks remain authoritative.
-6. **What prevents endless corrupt-file retries?** Classify permanent parse errors, cap transient deliveries at a proposed five, back off, dead-letter and show `FAILED`/retry control.
+6. **What prevents endless corrupt-file retries?** Classify permanent parse errors, cap transient failed deliveries at a proposed five, back off, dead-letter and show `FAILED`/retry control.
 7. **How does a permission change work without re-indexing?** Chunk access labels contain folder IDs, not copied user permissions. Every new search joins the **current** grants; revocation changes one DB relationship and immediately affects the next query.
 8. **How avoid overfitting golden questions?** Freeze questions and passage references before tuning; use separate development cases; version the corpus/checksum; do not rewrite the golden set to make a changed algorithm appear better; preserve before/after eval output.
 
 ## 17. Unresolved decisions to take to the team / mentor
 
-| Decision                                               | Current proposal                                              | Owner / when                            |
-| ------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------------- |
-| Shared queue, S3 and gateway implementations           | RabbitMQ; selected S3-compatible storage; LiteLLM considered  | Platform owners, Week 1                 |
-| Backend language                                       | Python FastAPI for product API + worker                       | Lumen owner, Day 5                      |
-| Auth strategy, workspace-creation policy               | Local account/session; explicit folder read grants            | Lumen + mentor, Day 5                   |
-| Embedding/chat model IDs and dimension                 | Gateway allow-listed models, pinned and measured              | Shared-services lead + Lumen, before G2 |
-| File-size and 300-file test corpus definition          | Set based on 16 GB limit and mentor's definition of “typical” | Mentor + Lumen, before G3               |
-| Shared eval JSON schema and ingestion endpoint         | Consume canonical PB-15 contract, no separate platform schema | Observability lead, Week 2              |
-| Worker autoscaling thresholds and budgets              | Tune on actual queue and gateway limits                       | Shared-services lead + Lumen, before G3 |
-| Citation highlighting when PDF coordinates unavailable | Highlight known text span in side panel and open correct page | Lumen, before G2                        |
+| Decision                                               | Current proposal                                                                                                         | Owner / when                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| Shared queue, storage and gateway implementations      | RabbitMQ; MinIO selected by Lumen owner (team/build approval pending); LiteLLM considered                                | Platform owners, Week 1                     |
+| Backend language                                       | Python FastAPI for product API + worker                                                                                  | Lumen owner, Day 5                          |
+| Auth strategy, workspace-creation policy               | Local account/session; explicit folder read grants                                                                       | Lumen + mentor, Day 5                       |
+| Embedding/chat model IDs and dimension                 | Gateway allow-listed models, pinned configuration and measured capability                                                | Shared-services lead + Lumen, before G2     |
+| File-size and 300-file test corpus definition          | Set based on 16 GB limit and mentor's definition of “typical”                                                            | Mentor + Lumen, before G3                   |
+| Shared eval JSON schema and ingestion endpoint         | Consume proposed `eval-result/v1` after observability lead's review                                                      | Observability lead, Week 2                  |
+| Worker autoscaling thresholds and budgets              | Tune on actual queue and gateway limits                                                                                  | Shared-services lead + Lumen, before G3     |
+| Shared probes, alert routing and MinIO ingress         | `/healthz`, `/readyz`, `/metrics` proposed; keep Lumen webhook; verify signed upload host/CORS and stream proxy behavior | Delivery and observability leads, before G2 |
+| Citation highlighting when PDF coordinates unavailable | Highlight known text span in side panel and open correct page                                                            | Lumen, before G2                            |
+
+**Resolved by Lumen owner:** retain Next.js + React + TypeScript; propose MinIO rather than external object storage. The remaining shared selections and integration contracts are not represented as team-approved until reviewed.
 
 ## 18. Source / implementation references
 
@@ -1161,6 +1204,12 @@ shared-platform/                   # Separate, team-owned repository
 - _Folio — Software Requirements Specification_ (14 Nov 2026), §§2–7: reusable queue, dead letters, CI and gateway integration context only.
 - _Sentinel — Software Requirements Specification_ (14 Nov 2026), §§2–7: shared telemetry, alerts, rollback and evaluation context only.
 
+**Peer design proposals:**
+
+- [Sentinel — Architecture & Build Prompt](https://github.com/Triad-Weave/sentinel-incident-response-platform/blob/chore/initial-import/docs/Architecture.pdf), 20 November 2026, pp. 3–5 (R-4–R-6), 11 (telemetry), 18 (rollback proposal), 30–32 (API and SSE), 40 (evaluation).
+- [Folio architecture](https://github.com/Triad-Weave/Folio/blob/develop/docs/architecture/README.md), §§2, 3, 6–8, 10–11, 13; retrieved revision blob `db4020aafd1f4f3836f93653e6c5d058f70f2ca3`.
+- [Shared services design](shared-services.md), companion review draft; relocate to the team-owned platform repository after agreement and update the link.
+
 **Technical references (support proposed choices, not replacements for the SRS):**
 
 - pgvector README — exact vs. approximate search, filtering, full-text/hybrid and RRF: https://github.com/pgvector/pgvector
@@ -1168,6 +1217,7 @@ shared-platform/                   # Separate, team-owned repository
 - KEDA RabbitMQ scaler: https://keda.sh/docs/2.21/scalers/rabbitmq-queue/
 - KEDA scaling Deployments: https://keda.sh/docs/2.21/concepts/scaling-deployments/
 - RabbitMQ dead lettering: https://www.rabbitmq.com/docs/dlx
+- MinIO source and license/build information: https://github.com/minio/minio
 - LiteLLM gateway and keys: https://docs.litellm.ai/docs/simple_proxy
 - LiteLLM budget controls: https://docs.litellm.ai/docs/proxy/users
 - k3d local Kubernetes: https://k3d.io/stable/
