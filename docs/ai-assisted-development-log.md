@@ -6,13 +6,13 @@ The shared-layer ways of working require a short weekly record of delegated AI w
 
 ## Week 1 — Design and architecture
 
-**Draft entry for owner review (based on the architecture drafting conversation):**
+**Design drafting and diagram review**
 
 - Delegated: initial architecture proposal from the Lumen, Folio, Sentinel and shared-layer specifications; Mermaid diagram corrections; requirements traceability and technical design refinement.
 - Rejected: replacing native Mermaid with SVG assets. The owner wanted editable Mermaid in the Markdown itself, with existing diagram content preserved.
 - Mistake caught: the colored ER diagram used trailing semicolons on `classDef` and `class` directives, which broke parsing. The owner reported the failure; the directives were corrected without changing entity relationships. Earlier flowcharts also rendered differently across IDEs and GitHub, demonstrating that parsing success alone does not establish visual compatibility.
-- Verification: see the delivered diagram-validation report; GitHub visual review of the new version is pending. Design remains Proposed until mentor review.
-- Owner confirmation / evidence links: _Add actual PR, preview, test and review links here._
+- Verification: Mermaid source corrections are recorded in the [design branch](https://github.com/Triad-Weave/Lumen/tree/feature/01-design-review). GitHub visual review and G1 approval remain pending.
+- Evidence: [Lumen architecture](https://github.com/Triad-Weave/Lumen/blob/e131c1799ac557f1039ffadebe14051092b92592/docs/architecture.md), [LUM-01](https://github.com/Triad-Weave/Lumen/issues/1).
 
 ### LUM-01 — Design decisions and scope review
 
@@ -20,7 +20,14 @@ The shared-layer ways of working require a short weekly record of delegated AI w
 - Rejected: additional document formats and a reduced 100-document user-facing batch. The owner instructed that the original SRS requirements must remain unchanged (PDF/Markdown, 300 documents per batch).
 - Mistake caught: previous architecture mapped a Sentinel connection-capacity request to PB-03 as if PB-03 specified 200 connections; the baseline instead defines the all-products 16 GB capacity target. The backlog also still used the earlier ticket numbering.
 - Owner decision: agreed the product selections and initial defaults in sections 1–5 of the design discussion, subject to required peer/mentor review. Shared contracts, model IDs, budgets and measured settings are still pending.
-- Evidence: [LUM-01](https://github.com/Triad-Weave/Lumen/issues/1), [architecture](architecture.md), [traceability](requirements-traceability.md). Add actual commit and review links after inspecting the diff. No implementation or peer/mentor approval is claimed.
+- Evidence: [LUM-01](https://github.com/Triad-Weave/Lumen/issues/1), [design commit](https://github.com/Triad-Weave/Lumen/commit/e131c1799ac557f1039ffadebe14051092b92592), [architecture](architecture.md), [traceability](requirements-traceability.md). Peer and mentor review remain pending.
+
+### LUM-01 — Platform alignment
+
+- Delegated: review the published Lumen design branch and Platform contracts, then prepare product-side integration and traceability updates.
+- Rejected: retaining separate provider-side design copies in product and Platform repositories. A single provider contract reduces divergence.
+- Mistake caught: the existing Lumen draft used an older queue schema version and gateway feature names; the optional backlog and provider links were also incomplete. The Platform proposal is the reference for consumer integration.
+- Evidence: [reviewed design commit](https://github.com/Triad-Weave/Lumen/commit/e131c1799ac557f1039ffadebe14051092b92592), [Platform contracts](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md), [shared-service integration](shared-services.md). The corrected revision requires normal peer and mentor review.
 
 ## Week 2 — Skeleton deployment
 

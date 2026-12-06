@@ -4,7 +4,7 @@
 
 Lumen helps teams find information across their documents without compromising access permissions. It uses retrieval-augmented generation (RAG) to answer questions from relevant document passages and provides citations that open the original sources.
 
-Lumen is part of the [Triad-Weave](https://github.com/Triad-Weave) mentorship initiative, alongside Sentinel and Folio. The three applications are designed to run on a common cloud-native platform.
+Lumen is part of the [Triad-Weave](https://github.com/Triad-Weave) mentorship initiative, alongside Sentinel and Folio. The three applications consume the shared [Triad-Weave Platform](https://github.com/Triad-Weave/Platform).
 
 > **Project status:** In development. The initial architecture is proposed and pending design review. The capabilities and technology stack below describe the intended implementation, not completed functionality.
 
@@ -42,7 +42,7 @@ For component diagrams, deployment topology, data models, workflows, security co
 | Database and search           | PostgreSQL, pgvector, PostgreSQL full-text search |
 | Data access and migrations    | SQLAlchemy, Alembic, psycopg                      |
 | Document processing           | PyMuPDF and Markdown parsing                      |
-| Shared messaging and storage  | RabbitMQ (proposed), S3-compatible object storage |
+| Shared messaging and storage  | RabbitMQ, MinIO (proposed shared services)        |
 | Shared deployment and scaling | Kubernetes, Helm, GitOps, KEDA                    |
 | AI integration                | Shared LLM gateway                                |
 | Observability                 | OpenTelemetry and shared monitoring dashboards    |
@@ -62,6 +62,7 @@ lumen/
 ├── infra/                   # Product deployment configuration
 ├── docs/
 │   ├── architecture.md
+│   ├── shared-services.md
 │   ├── requirements-traceability.md
 │   └── ai-assisted-development-log.md
 └── README.md
@@ -69,11 +70,13 @@ lumen/
 
 ## Documentation
 
-| Document                                                           | Description                                                                                            |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| [Software Architecture](docs/architecture.md)                      | System design, technology selection, architecture diagrams, ADRs and implementation roadmap            |
-| [Requirements Traceability](docs/requirements-traceability.md)     | Functional, non-functional and platform requirements mapped to planned implementation and verification |
-| [AI-Assisted Development Log](docs/ai-assisted-development-log.md) | Weekly record of AI-assisted work, engineering decisions and reviewed outputs                          |
+| Document                                                                                        | Description                                                                                    |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [Software Architecture](docs/architecture.md)                                                   | System design, technology selection, architecture diagrams, ADRs and implementation roadmap    |
+| [Shared-Service Integration](docs/shared-services.md)                                           | Lumen consumer contracts, configuration and integration tests                                  |
+| [Platform Architecture](https://github.com/Triad-Weave/Platform/blob/main/docs/architecture.md) | Shared infrastructure design and ownership                                                     |
+| [Requirements Traceability](docs/requirements-traceability.md)                                  | Functional, non-functional and platform requirements mapped to implementation and verification |
+| [AI-Assisted Development Log](docs/ai-assisted-development-log.md)                              | Weekly record of AI-assisted work, engineering decisions and reviewed outputs                  |
 
 ## Evaluation and Quality Targets
 
@@ -92,9 +95,7 @@ These are SRS targets, not measured results. Baseline-marked targets will be con
 
 ## Getting Started
 
-Lumen is currently in the architecture and planning phase. Local development prerequisites, environment configuration, platform bring-up, and application startup commands will be documented once the initial implementation and shared platform are available.
-
-For now, start by reviewing the [architecture proposal](docs/architecture.md) and [requirements traceability matrix](docs/requirements-traceability.md).
+Lumen is in the architecture and design phase. Review the [software architecture](docs/architecture.md), [shared-service integration](docs/shared-services.md) and [Platform consumer contracts](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md). Local application setup is tracked in [LUM-02](https://github.com/Triad-Weave/Lumen/issues/2); shared cluster setup is tracked in [PLT-04](https://github.com/Triad-Weave/Platform/issues/4).
 
 ## Development Roadmap
 
@@ -107,7 +108,7 @@ For now, start by reviewing the [architecture proposal](docs/architecture.md) an
 
 ## Development Guidelines
 
-- Keep shared infrastructure changes in the platform repository.
+- Keep shared infrastructure changes in the [Platform repository](https://github.com/Triad-Weave/Platform).
 - Submit changes through reviewed pull requests, with tests and updated documentation for affected core logic.
 - Never commit secrets, provider keys, or real personal or company documents. Use public or generated test documents only.
 - Keep model access within the shared gateway and document evaluation results and architectural trade-offs.

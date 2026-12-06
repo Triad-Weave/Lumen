@@ -10,7 +10,7 @@
 | Scope        | Permission-aware RAG knowledge assistant on the cohort shared platform        |
 | Timebox      | Four weeks / 20 working days / approximately 80 hours including platform work |
 
-> **How to read this proposal:** “Required” statements come from the supplied Lumen SRS and shared-platform baseline. “Proposed” statements are architecture choices to be confirmed by the mentor and the other two platform owners. The SRS deliberately leaves technologies, partitioning, data model, chunking, and retrieval algorithms open for the design review. Next.js is retained by the Lumen owner; MinIO is the Lumen owner's selected shared storage proposal, pending team agreement. The companion [shared-services design](shared-services.md) defines proposed PB-12–PB-14 provider-side contracts; the platform repository becomes authoritative when agreed.
+> **Design status:** The Lumen SRS and shared-platform baseline define mandatory and optional outcomes. Product and shared-service implementation choices remain subject to G1 review. The [Platform architecture](https://github.com/Triad-Weave/Platform/blob/main/docs/architecture.md) and [consumer contracts](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md) define the proposed provider interfaces. [Shared-service integration](shared-services.md) records Lumen-specific requirements.
 
 ## Contents
 
@@ -87,7 +87,7 @@ The technologies below are design selections, not mandates in the SRS. The Lumen
 | Worker autoscaling        | **KEDA ScaledObject** driven by queue depth                                         | Set min replicas 0 or 1, max >= 5, scale back after backlog drains                                       | Shared platform                         |
 | Object storage            | **MinIO (S3-compatible)** — Lumen owner's selection, pending platform agreement     | Private originals in the local cluster; aligns with Folio; standard S3 SDK and short-lived upload URLs   | Shared platform                         |
 | LLM access                | **Shared LLM gateway**, potentially LiteLLM                                         | One controlled, metered route for _all_ embedding, answering and judge model calls                       | Shared platform                         |
-| Local Kubernetes          | **k3d/k3s** (proposed)                                                              | Lightweight local cluster, compatible with Helm/GitOps and the 16 GB limit                               | Shared platform                         |
+| Local Kubernetes          | **k3d/k3s** (proposed)                                                              | Lightweight local cluster, compatible with Helm/GitOps and the local deployment resource budget          | Shared platform                         |
 | Deployment, CI            | **Shared Helm library chart + GitOps controller + reusable CI workflow**            | Exactly follows PB-04–PB-07; no hand-managed production deployments                                      | Shared platform                         |
 | Telemetry                 | **OpenTelemetry** and the shared monitoring stack                                   | PB-09 standard metrics/logs; dashboard, alerting and eval history                                        | Shared platform + Lumen instrumentation |
 
@@ -237,22 +237,23 @@ flowchart TB
 | PostgreSQL migrations, hybrid retrieval, Q&A, citations        | PB-12–PB-14: provisioned Postgres/pgvector, queue/DLQ, storage, KEDA, gateway |
 | Lumen web UI, question eval, leak eval, product docs           | PB-16 golden-path guide (Should); PB-17 managed cloud deployment (Could)      |
 
-The shared-platform document **suggests the Lumen owner lead PB-12–PB-14** (shared services); this is a suggested allocation rather than a fixed assignment. Each platform PR is reviewed by both other mentees. Product fixes do not bypass the platform repository.
+The shared-service workstream (PB-12–PB-14) is assigned to @ishara-dhanushan in the Platform backlog. Each platform PR requires approval from both other members. Provider-side changes belong in Platform; Lumen owns product integration.
 
 ### 3.4 Shared-service integration contracts
 
-These are proposed interface requirements for the shared-platform team, not final choices of vendor or protocol. Record the approved contracts in the platform repository; Lumen consumes them by configuration. See [shared-services.md](shared-services.md) for the provider-side design. There is no direct product API, queue or database dependency between Lumen, Folio and Sentinel.
+Lumen consumes the shared [Platform consumer contracts](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md) through configuration. There are no direct product API, queue or database dependencies between Lumen, Folio and Sentinel. The interfaces below are proposed until G1 review; the detailed Lumen-specific settings and tests are in [shared-services.md](shared-services.md).
 
-| Contract                   | Lumen need                                                                                                                                             | Folio / Sentinel compatibility                                                                                                                                                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database                   | Separate `lumen` DB, pgvector extension, migration credentials distinct from runtime roles                                                             | Folio has `folio`; Sentinel R-4 requests `sentinel`, `orders`, `payments`, `chaos`, each with its own role(s), plus a separate Sentinel request for capacity of at least 200 connections (subject to PB-02/PB-03 memory constraints). Provision from config, revoke public CONNECT, validate memory and pool limits; do not provision competing servers.              |
-| Queue                      | Proposed `lumen.ingestion` and `lumen.ingestion.dlq`; durable delivery, confirms, retry/DLQ metrics, project-scoped permissions                        | Folio `folio.invoices`; Sentinel R-5 requests `sentinel.investigations` and `sentinel.actions`. Five failed deliveries, not initial plus five retries. Common versioned envelope with event identity, correlation, generation in product payload; count failed deliveries durably, including crash redeliveries. At-least-once transport, idempotent product effects. |
-| Object storage             | Private MinIO bucket `lumen-documents` (proposed name); authenticated S3 access, checksum and immutable/versioned originals                            | Folio needs private `folio-invoices` for PDF/PNG/JPEG. Sentinel needs no bucket. No public read, separate project credentials, local persistent storage.                                                                                                                                                                                                              |
-| Gateway                    | Per-project credentials and hard daily budgets; batch embeddings and OpenAI-compatible streamed generation; feature-tagged per-call token/cost/latency | Sentinel R-6 requires agent tool calls, structured findings, judge and roughly USD 10 on eval days (confirm against actual maximum). Folio needs two extraction tiers, structured output, separately allocated CI allowance and agreed PDF/image input strategy. Budget reservations must be concurrency-safe across workers.                                         |
-| Autoscaler                 | Queue-depth driven scale-to-zero or one and up to at least five; expose scale activity                                                                 | Sentinel investigation worker 1–2; Folio configurable backlog scaling. Shared limits and product concurrency/pools must fit resources.                                                                                                                                                                                                                                |
-| Delivery and observability | SHA images, shared Helm/GitOps, standard health and metrics paths, project-labelled authenticated webhook, shared eval results                         | Sentinel needs read-only telemetry/deploy tools and approval-controlled rollback; Folio needs reusable CI for an eval gate. Adopt the observability lead's proposed `eval-result/v1` contract after review.                                                                                                                                                           |
+| Interface                    | Lumen consumer requirement                                                                                                           | Provider issue(s)                                                                                                                                                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database                     | Separate `lumen` DB with pgvector and distinct migration/API/ingestion/retrieval roles                                               | [PLT-08](https://github.com/Triad-Weave/Platform/issues/8)                                                                                                                                                                                     |
+| Queue                        | `lumen.ingestion`, `lumen.ingestion.dlq`, persistent versioned messages, scoped credentials, publisher confirms and bounded failures | [PLT-09](https://github.com/Triad-Weave/Platform/issues/9)                                                                                                                                                                                     |
+| Object storage               | Private `lumen-documents` bucket, bounded signed staging, verified immutable originals or API fallback                               | [PLT-10](https://github.com/Triad-Weave/Platform/issues/10)                                                                                                                                                                                    |
+| Gateway                      | `lumen-embedding`, `lumen-chat`, optional `lumen-judge`; project authentication, hard budget and per-feature usage                   | [PLT-12](https://github.com/Triad-Weave/Platform/issues/12), [PLT-13](https://github.com/Triad-Weave/Platform/issues/13)                                                                                                                       |
+| Autoscaling                  | Backlog-driven workers, initial 1–5 replicas, bounded prefetch and resource/pool limits                                              | [PLT-11](https://github.com/Triad-Weave/Platform/issues/11)                                                                                                                                                                                    |
+| Delivery                     | Shared Helm, CI, GitOps, scoped secrets, health probes and unbuffered ingress                                                        | [PLT-04](https://github.com/Triad-Weave/Platform/issues/4), [PLT-05](https://github.com/Triad-Weave/Platform/issues/5), [PLT-06](https://github.com/Triad-Weave/Platform/issues/6), [PLT-07](https://github.com/Triad-Weave/Platform/issues/7) |
+| Observability and evaluation | Shared telemetry, authenticated `/api/v1/internal/alerts` receiver and canonical `eval-result/v1` submission                         | [PLT-14](https://github.com/Triad-Weave/Platform/issues/14), [PLT-15](https://github.com/Triad-Weave/Platform/issues/15), [PLT-16](https://github.com/Triad-Weave/Platform/issues/16)                                                          |
 
-Platform ownership is proposed: Lumen leads PB-12–14; Folio leads delivery; Sentinel leads observability. Confirm at the team design review. All three still review the other components. Keep Lumen's authenticated `/api/v1/internal/alerts`; register its actual URL and credential in the shared project registry, rather than requiring all products to rename their routes. See the companion document for configuration proposals, not independently maintained production infrastructure.
+Platform workstream ownership is recorded in the [implementation plan](https://github.com/Triad-Weave/Platform/blob/main/docs/implementation-plan.md). Lumen owns permissions, product data, upload manifests, indexing, queue business semantics, prompts, citations, scoring and the UI. Provider configuration is maintained only in Platform. The actual endpoints, credentials, registry values and final contract revision are agreed through [PLT-01](https://github.com/Triad-Weave/Platform/issues/1), [PLT-02](https://github.com/Triad-Weave/Platform/issues/2), [PLT-03](https://github.com/Triad-Weave/Platform/issues/3).
 
 ## 4. Lumen product components
 
@@ -1065,7 +1066,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 - **Status:** Proposed.
 - **Decision:** Keep relational metadata, `tsvector` search and embeddings in Lumen's database on the shared PostgreSQL server.
 - **Rejected:** Deploy a separate Elasticsearch/OpenSearch plus hosted vector store for Lumen.
-- **Reason:** The shared platform already mandates pgvector, and one transactional store simplifies folder joins, versioning and the 16 GB limit.
+- **Reason:** The shared platform already mandates pgvector, and one transactional store simplifies folder joins, versioning and the deployment resource budget.
 - **Consequence:** More deliberate SQL/ranking work; revisit only after recall and latency measurements. Pin compatible embeddings and preserve absolute relevance evidence for abstention.
 
 ### ADR-003 — Queue-driven ingestion with transactional outbox and idempotent worker
@@ -1116,7 +1117,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 | Approximate index returns poor recall for small user scope                   | High         | Exact ranking on authorized relation first; scope-specific recall@5 tests                                                         |
 | PDF parsing loses headings/tables/page offsets                               | Medium       | Native-text PDF fixture tests, stored provenance; scanned PDF explicitly fails until OCR added                                    |
 | Embedding requests exceed daily gateway budget or rate limit                 | High         | Batch/bound calls; use budget-aware state and retry; track cost per model and feature                                             |
-| Five workers exhaust 16 GB host RAM                                          | High         | Pod resource limits; lightweight services; stage five-worker load test; inspect actual peak memory                                |
+| Five workers exceed the reference resource budget                            | High         | Pod resource limits; lightweight services; stage five-worker load test; inspect actual peak memory                                |
 | Queue redelivery produces duplicate active chunks                            | High         | Version checks, uniqueness, lease/fencing, outbox, ACK after DB commit; kill-worker tests                                         |
 | Citation parser makes first visible response slow                            | Medium       | Sentence-level streaming, small grounded context, measure first safe segment latency                                              |
 | Shared-platform component isn't ready by Day 10                              | High         | Mock stable queue/storage/gateway interfaces in early product work; integration contract with teammate; prioritize Musts          |
@@ -1142,7 +1143,7 @@ Platform-wide monitoring and alert conventions remain PB-09/PB-10; Lumen's alert
 
 ### 15.1 Work packages, in recommended dependency order
 
-The 14 product issues define the implementation scope and acceptance evidence. Shared-service integration dependencies are recorded in each issue. Optional SRS features remain deferred.
+The 14 mandatory product issues below define the 56-hour implementation allocation. Five optional issues follow separately. Shared-service integration dependencies are recorded in the issue bodies and in [shared-service integration](shared-services.md).
 
 | ID                                                       | Work package                                            | Product prerequisites                                                                                                                                                                                                                 | Acceptance evidence                      |  Hours | W1 / W2 / W3 / W4 (h) |
 | -------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | -----: | --------------------- |
@@ -1162,13 +1163,24 @@ The 14 product issues define the implementation scope and acceptance evidence. S
 | [LUM-14](https://github.com/Triad-Weave/Lumen/issues/14) | Release documentation and acceptance demonstration      | [LUM-01](https://github.com/Triad-Weave/Lumen/issues/1), [LUM-11](https://github.com/Triad-Weave/Lumen/issues/11), [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13)                                                           | Release evidence and demo                |      3 | 0 / 0 / 0 / 3         |
 | **Total**                                                |                                                         |                                                                                                                                                                                                                                       |                                          | **56** | **10 / 10 / 18 / 18** |
 
-LUM-01 is a design-only gate; no application scaffolding, deployed platform or separate shared repository is required. LUM-02 establishes the application foundation. LUM-03 freezes the held-out datasets before any retrieval or prompt tuning. Local work can use disposable services and deterministic adapters against agreed interfaces; mocks do not satisfy shared-platform acceptance.
+LUM-01 is a design-only gate; no application scaffolding or deployed platform is required; coordinate the design with PLT-01–03. LUM-02 establishes the application foundation. LUM-03 freezes the held-out datasets before any retrieval or prompt tuning. Local work can use disposable services and deterministic adapters against agreed interfaces; mocks do not satisfy shared-platform acceptance.
 
 For G2, prioritize an integrated vertical slice of LUM-02 and LUM-04–09: sign-in, one scoped folder, durable upload and ingestion, a compatible index and a scoped cited answer. Complete recovery/deletion cases needed for LUM-11 by G3. Full resilience, scaling and isolation evidence is due at G4. Weekly allocations describe staged work, not a requirement to close every prerequisite before starting a dependent local slice.
 
-Should/Could features (groups, follow-ups, LLM judge, ratings and OCR) remain deferred; consider them after Must requirements are secure and record their disposition in LUM-14. Escalate capacity and schedule risks rather than cutting Musts. Estimates do not demonstrate achieved performance.
+**Stretch backlog (outside the mandatory allocation):**
 
-**Shared-service lead estimate (24 h, proposed):** DB/pgvector provisioning and credentials 4 h; queue/DLQ and project isolation 4 h; private object storage 3 h; KEDA and scale demo 4 h; gateway model catalog, hard budgets, feature metrics and concurrency tests 6 h; integration docs, peer reviews and stewardship 3 h. Adjust after ownership is agreed; these are not extra hours on top of the cohort budget. Treat gateway capability and concurrent hard-budget enforcement as a Week 1 technical spike: the six hours are a provisional allocation, not a guarantee that a custom guard fits. Raise any extra effort at G1 and reprioritize with the team/mentor without cutting Musts. Agree Folio’s authenticated CI-to-gateway execution route with the delivery lead at G1, smoke-test by G2 and verify the actual CI gate by G3. See [shared-services.md](shared-services.md) for provider-side acceptance, dependencies and sequencing.
+| Issue                                                    | Priority | Work package                             | Prerequisite                                             | Acceptance evidence                                     |    Hours |
+| -------------------------------------------------------- | -------- | ---------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------- | -------: |
+| [LUM-15](https://github.com/Triad-Weave/Lumen/issues/15) | Should   | Workspace groups and group folder grants | [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) | Group grant/revocation tests                            |        3 |
+| [LUM-16](https://github.com/Triad-Weave/Lumen/issues/16) | Should   | Permission-safe follow-up questions      | [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) | Conversation provenance and revocation tests            |        4 |
+| [LUM-17](https://github.com/Triad-Weave/Lumen/issues/17) | Should   | Versioned LLM faithfulness judge         | [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) | Ten manual spot checks and agreement report             |        2 |
+| [LUM-18](https://github.com/Triad-Weave/Lumen/issues/18) | Should   | Answer usefulness ratings                | [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) | Authorized rating persistence and review                |      1.5 |
+| [LUM-19](https://github.com/Triad-Weave/Lumen/issues/19) | Could    | Local OCR for scanned PDFs               | [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) | Scanned fixture, source provenance and local processing |        4 |
+| **Total**                                                |          |                                          |                                                          |                                                         | **14.5** |
+
+Implement optional features only after mandatory requirements are stable and capacity is available. Record their disposition in LUM-14. Escalate capacity or schedule risks without weakening mandatory outcomes.
+
+**Shared-service allocation (24 h):** [PLT-01](https://github.com/Triad-Weave/Platform/issues/1) design and consumer contracts (8 h); [PLT-08](https://github.com/Triad-Weave/Platform/issues/8) PostgreSQL (2 h); [PLT-09](https://github.com/Triad-Weave/Platform/issues/9) RabbitMQ (2 h); [PLT-10](https://github.com/Triad-Weave/Platform/issues/10) MinIO (2 h); [PLT-11](https://github.com/Triad-Weave/Platform/issues/11) autoscaling (1 h); [PLT-12](https://github.com/Triad-Weave/Platform/issues/12) gateway (4 h); [PLT-13](https://github.com/Triad-Weave/Platform/issues/13) budget accounting (3 h); [PLT-17](https://github.com/Triad-Weave/Platform/issues/17) integrated verification (2 h individual share). The [Platform implementation plan](https://github.com/Triad-Weave/Platform/blob/main/docs/implementation-plan.md) governs shared scheduling, peer review and handoff. Gateway capability and hard-budget enforcement require early feasibility tests; escalate any additional effort at G1.
 
 ### 15.2 Gate-specific definition of done
 
@@ -1184,7 +1196,7 @@ Should/Could features (groups, follow-ups, LLM judge, ratings and OCR) remain de
 ### 15.3 Proposed repository layout
 
 ```text
-lumen/
+Lumen/
 ├── apps/
 │   ├── web/                       # Next.js frontend
 │   └── backend/
@@ -1207,14 +1219,14 @@ lumen/
 ├── infra/                         # Values/references using shared Helm chart
 ├── docs/
 │   ├── architecture.md
-│   ├── shared-services.md         # Review draft; move to shared repo when agreed
+│   ├── shared-services.md         # Lumen consumer integration
 │   ├── adr/                       # Standalone ADRs linked to §13 when required
 │   ├── requirements-traceability.md
 │   ├── threat-model.md              # Extract after design approval if needed
 │   └── ai-assisted-development-log.md
 └── README.md
 
-shared-platform/                   # Separate, team-owned repository
+Platform/                          # Separate Triad-Weave repository
   # Helm library, cluster bring-up, GitOps, monitoring, Postgres, queue,
   # MinIO, autoscaling, gateway, shared eval dashboard and CI
 ```
@@ -1261,7 +1273,7 @@ Mandatory outcomes remain unchanged. Record the actual review decision, rational
 
 ### 17.2 Consumer interfaces and local development
 
-Provider-side contracts remain in [shared-services.md](shared-services.md) until the team establishes its shared repository. The following configurations are proposed for local development, not evidence of a deployed platform.
+The [Platform consumer contracts](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md) are the proposed provider-side baseline. The configurations below support local product development; real shared-service integration is required for acceptance.
 
 | Interface                  | Lumen consumer requirement                                                       | Temporary local configuration                          | Agreement |
 | -------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ | --------- |
@@ -1319,7 +1331,7 @@ Record the reviewed revision, feedback link, disposition, owner and due gate for
 
 - [Sentinel — Architecture & Build Prompt](https://github.com/Triad-Weave/sentinel-incident-response-platform/blob/chore/initial-import/docs/Architecture.pdf), 20 November 2026, pp. 3–5 (R-4–R-6), 11 (telemetry), 18 (rollback proposal), 30–32 (API and SSE), 40 (evaluation).
 - [Folio architecture](https://github.com/Triad-Weave/Folio/blob/develop/docs/architecture/README.md), §§2, 3, 6–8, 10–11, 13; retrieved revision blob `db4020aafd1f4f3836f93653e6c5d058f70f2ca3`.
-- [Shared services design](shared-services.md), companion review draft; relocate to the team-owned platform repository after agreement and update the link.
+- [Lumen shared-service integration](shared-services.md) and [Platform shared-service design](https://github.com/Triad-Weave/Platform/blob/main/docs/shared-services.md).
 
 **Technical references (support proposed choices, not replacements for the SRS):**
 
@@ -1332,7 +1344,3 @@ Record the reviewed revision, feedback link, disposition, owner and due gate for
 - LiteLLM gateway and keys: https://docs.litellm.ai/docs/simple_proxy
 - LiteLLM budget controls: https://docs.litellm.ai/docs/proxy/users
 - k3d local Kubernetes: https://k3d.io/stable/
-
----
-
-**Proposal conclusion:** The architectural risk that most deserves Day 5 attention is **authorization across the complete retrieval-to-citation path**. The proposed design keeps permissions in database joins and row-level security, keeps chunk/source identities stable, uses the shared platform for ingestion and model governance, and gives the solo Lumen owner a realistic implementation order for the four gates.
