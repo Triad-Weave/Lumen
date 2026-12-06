@@ -3,8 +3,8 @@
 | Property      | Details                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------- |
 | Status        | Proposed for joint design review; not an implemented platform                                   |
-| Version       | 0.1.1                                                                                           |
-| Date          | 2026-11-29                                                                                      |
+| Version       | 0.1.2                                                                                           |
+| Date          | 2026-12-04                                                                                      |
 | Scope         | PB-12, PB-13, PB-14; dependencies on delivery and observability                                 |
 | Proposed lead | Lumen owner; both other mentees review platform PRs                                             |
 | Consumers     | Lumen, Folio and Sentinel                                                                       |
@@ -256,7 +256,7 @@ flowchart TB
 
 Revoke unnecessary `PUBLIC` database CONNECT and schema CREATE privileges; grant explicit CONNECT to authorized roles only. Ensure Sentinel's investigation roles cannot connect to `chaos` or read its ground truth through another DB. Product credentials may not create roles or databases. Configure network policy in addition to role enforcement, and test negative connections with actual runtime credentials. Shared infra accounting/eval roles must not read business databases.
 
-**R-4 capacity request:** Sentinel asks for `max_connections` of at least 200 for PB-03. Treat 200 as the requested ceiling configuration, not a requirement to open 200 connections or a measured memory result. Budget total simultaneous pool connections as the sum of (max replicas × bounded pool capacity) for every workload, plus reserved admin/migration capacity and infrastructure connections. Configure pool overflow limits and monitor wait/usage; measure Postgres memory with the real workload before confirming. If PB-03 capacity fails, report it transparently and preserve PB-02 Must; discuss any alternative with Sentinel and mentor instead of quietly collapsing database boundaries.
+**R-4 capacity request:** Sentinel separately requests `max_connections` of at least 200; PB-03 concerns the 16 GB all-products capacity target, not a connection count. Treat 200 as the requested ceiling configuration, not a requirement to open 200 connections or a measured memory result. Budget total simultaneous pool connections as the sum of (max replicas × bounded pool capacity) for every workload, plus reserved admin/migration capacity and infrastructure connections. Configure pool overflow limits and monitor wait/usage; measure Postgres memory with the real workload before confirming. If PB-03 capacity fails, report it transparently and preserve PB-02 Must; discuss any alternative with Sentinel and mentor instead of quietly collapsing database boundaries.
 
 ## 5. RabbitMQ and delivery reliability
 
@@ -387,6 +387,8 @@ Use one KEDA installation. Configure a `ScaledObject` and scoped trigger authent
 | Folio extraction         | `folio.invoices`          | To agree | To agree | Agree bounds, backlog threshold and memory/CI needs with Folio                    |
 
 Configure queue mode/target, polling interval, cooldown, per-worker prefetch and workload resource requests/limits. Use a test backlog rather than unbounded real provider calls to establish scaling mechanics; then run actual product acceptance load. Measure ready and unacknowledged counts, desired/ready replicas, drain time and failures. Ensure scaler uses approved credentials and broker access; no root access. Always-on producers/outbox and reconciler cannot be deployed exclusively in a scale-to-zero consumer. Scaling does not solve an exhausted model budget or saturated DB; backpressure and concurrency limits must remain in product clients.
+
+Lumen owner-selected initial consumer defaults are one concurrent job and prefetch of one per worker, one to five replicas, and five failed deliveries with jittered backoff starting at five seconds and capped at five minutes. See [Lumen architecture §6](architecture.md#6-document-ingestion-architecture). These do not establish broker topology or impose limits on Folio or Sentinel; verify the shared retry, scaling and capacity contracts jointly.
 
 ## 8. LLM gateway
 
