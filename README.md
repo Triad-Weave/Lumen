@@ -6,7 +6,7 @@ Lumen helps teams find information across their documents without compromising a
 
 Lumen is part of the [Triad-Weave](https://github.com/Triad-Weave) mentorship initiative, alongside Sentinel and Folio. The three applications consume the shared [Triad-Weave Platform](https://github.com/Triad-Weave/Platform).
 
-> **Project status:** In development. The initial architecture is proposed and pending design review. The capabilities and technology stack below describe the intended implementation, not completed functionality.
+> **Project status:** In development. The G1 design candidate is prepared; written peer and joint service approval remain pending. The capabilities and technology stack below describe the intended implementation, not completed functionality.
 
 ## Core Features
 
@@ -91,7 +91,7 @@ The evaluation strategy includes a golden set of at least 40 questions with expe
 | Ingestion of 300 typical documents | At most 15 minutes           |
 | Average LLM cost per answer        | At most USD 0.03 (baseline)  |
 
-These are SRS targets, not measured results. Baseline-marked targets will be confirmed with the mentor following the first evaluation run.
+These are SRS targets, not measured results. Baseline-marked targets remain unchanged and will be reviewed with the team following the first evaluation run.
 
 ## Getting Started
 

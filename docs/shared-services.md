@@ -2,8 +2,8 @@
 
 | Property | Details                                                         |
 | -------- | --------------------------------------------------------------- |
-| Status   | Proposed; G1 review pending                                     |
-| Version  | 0.1.2                                                           |
+| Status   | G1 contract candidate; peer approval pending                    |
+| Version  | 0.1.3                                                           |
 | Scope    | Lumen consumer interfaces for PB-01–PB-15                       |
 | Provider | [Triad-Weave Platform](https://github.com/Triad-Weave/Platform) |
 
@@ -55,11 +55,11 @@ Publish the transactional outbox with publisher confirms. Claim jobs using durab
 
 ## 6. MinIO object storage
 
-Use `lumen-documents` with private policies and scoped service credentials. Product defaults: PDF and Markdown, 300 files per logical batch, configurable 20 MiB/file, 15-minute signed staging target, 24-hour manifest expiry, five concurrent transfers. Authorize preparation and finalization; enforce size during upload and validate stored size/type/checksum. Promote staging into a backend-controlled immutable key (or pin a reviewed object version), verify the exact final bytes with SHA-256 and bind the worker to that reference. Never grant browsers write access to final originals; never use ETag alone as SHA-256. If bounded presigning, host/signature or CORS cannot be guaranteed, stream through a bounded API upload. Deduplicate only within the same workspace/folder and preserve grants. Reauthorize original reads and citation access. Cleanup abandoned staging without removing referenced originals. Platform provisions bucket policies and connectivity; Lumen owns manifests, finalization and product deletion. See architecture §6.1 and [storage contract](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#3-storage-and-scaling).
+Use `lumen-documents` with private policies and scoped service credentials. Product defaults: PDF and Markdown, 300 files per logical batch, configurable 20 MiB/file, 15-minute signed staging target, 24-hour manifest expiry, five concurrent transfers. Authorize preparation and finalization; enforce size during upload and validate stored size/type/checksum. Promote staging into a backend-controlled immutable key (or pin a reviewed object version), verify the exact final bytes with SHA-256 and bind the worker to that reference. Never grant browsers write access to final originals; never use ETag alone as SHA-256. Use bounded authenticated API upload for G2; signed POST is optional only after actual host/signature, size and CORS checks. The MinIO community source build is conditional on PLT-10 security/license and build verification; no public or remote substitute. Deduplicate only within the same workspace/folder and preserve grants. Reauthorize original reads and citation access. Cleanup abandoned staging without removing referenced originals. Platform provisions bucket policies and connectivity; Lumen owns manifests, finalization and product deletion. See architecture §6.1 and [storage contract](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#3-storage-and-scaling).
 
 ## 7. KEDA autoscaling
 
-Initial worker configuration is minimum 1, maximum 5, prefetch 1 and one active job per worker. Scale based on the authenticated queue trigger and verify scale-up, draining and return to minimum. Keep outbox dispatch independent of ingestion consumer scaling. Shutdown must preserve leases and recoverable deliveries. Bound database pools, gateway concurrency and memory against the actual workload; test 300 typical documents with real services. PB-02 is mandatory; PB-03 is an optional combined-product profile managed in Platform. See architecture §6.5 and PLT-11.
+Initial worker configuration is minimum 1, maximum 5, prefetch 1 and one active job per worker; candidate KEDA target 1 ready message per replica, 15 s polling and 60 s scale-down stabilization, adjusted on real evidence. Lumen maximum DB pool allowance is 28 connections (see Platform §2.2); no overflow by default. Scale based on the authenticated queue trigger and verify scale-up, draining and return to minimum. Keep outbox dispatch independent of ingestion consumer scaling. Shutdown must preserve leases and recoverable deliveries. Bound database pools, gateway concurrency and memory against the actual workload; test 300 typical documents with real services. PB-02 is mandatory; PB-03 is an optional combined-product profile managed in Platform. See architecture §6.5 and PLT-11.
 
 ## 8. LLM gateway
 
@@ -71,15 +71,15 @@ Initial worker configuration is minimum 1, maximum 5, prefetch 1 and one active 
 | `lumen-chat`      | `answer`                       | Streamed generation, parseable citation records |
 | `lumen-judge`     | `judge`                        | Optional versioned faithfulness evaluation      |
 
-These names follow the proposed [Platform alias catalog](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#41-catalog-and-aliases). Agree exact metadata/header encoding at G1. Pin resolved embedding identity, dimension, preprocessing and route revision. Changing vector identity requires re-embedding and atomic index activation; generation model changes require comparable regression evidence. Do not select direct providers or accept arbitrary model URLs.
+These names follow the proposed [Platform alias catalog](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#41-catalog-and-aliases). Use the PLT-01 candidate header `X-LLM-Feature`, matching Sentinel; send a unique `X-Request-ID` per logical model request and retain the canonical response ID. Joint approval pending. Pin resolved embedding identity, dimension, preprocessing and route revision. Changing vector identity requires re-embedding and atomic index activation; generation model changes require comparable regression evidence. Do not select direct providers or accept arbitrary model URLs.
 
 ### 8.2 Proposed interface
 
-Configure the OpenAI SDK against the shared gateway's `/v1/embeddings` and `/v1/chat/completions` routes. Send approved alias, scoped key, feature and request correlation ID. Record resolved provider/model, route revision, tokens, cost, latency and outcome using the agreed usage contract. The API validates each factual sentence against the model-visible evidence allowlist and reauthorizes its sources before emitting browser SSE; provider tokens are not sent directly to the browser. Preserve cancellation and terminal error behavior. Treat unknown usage as unknown rather than zero. No raw prompts, documents or private data in telemetry.
+Configure the OpenAI SDK against the shared gateway's `/v1/embeddings` and `/v1/chat/completions` routes. Send approved alias, scoped bearer key, `X-LLM-Feature` and `X-Request-ID`. Consume canonical `X-Request-ID`, usage/cost metadata and `GET /v1/usage/{request_id}` for settlement (base URL includes /v1, so SDK paths are relative). Budget preflight `GET /v1/budget` is advisory only; dispatch remains atomic. Record resolved provider/model, route revision, tokens, cost, latency and outcome using the agreed usage contract. The API validates each factual sentence against the model-visible evidence allowlist and reauthorizes its sources before emitting browser SSE; provider tokens are not sent directly to the browser. Preserve cancellation and terminal error behavior. Treat unknown usage as unknown rather than zero. No raw prompts, documents or private data in telemetry.
 
 ### 8.3 Budgets, concurrency and retries
 
-Platform owns persistent, concurrency-safe hard-budget admission, retry reservations, quotas and accounting. Lumen bounds input/output, embedding batch and request concurrency, respects retry/timeout/error categories and stops on budget rejection rather than bypassing the gateway. Keep ingestion transport retries distinct from model attempts. The mean answer-cost target is USD 0.03 (baseline), including query embedding and generation; report judge and ingestion spend separately. Daily budgets and exact model limits are agreed with the team. See [gateway contract](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#4-model-gateway).
+Platform owns persistent, concurrency-safe hard-budget admission, retry reservations, quotas and accounting. Lumen bounds input/output, embedding batch and request concurrency, respects retry/timeout/error categories and stops on budget rejection rather than bypassing the gateway. Keep ingestion transport retries distinct from model attempts. The mean answer-cost target is USD 0.03 (baseline), including query embedding and generation; report judge and ingestion spend separately. Daily budgets and exact model limits remain disabled until PLT-12/13 capability, price, quota and team approval; free routes still require approved rate/token limits. Unknown cost fails closed rather than being treated as free. See [gateway contract](https://github.com/Triad-Weave/Platform/blob/main/docs/contracts.md#4-model-gateway).
 
 ## 9. Delivery, observability and evaluation integration
 
@@ -125,9 +125,9 @@ Coordinate the 24-hour shared-services allocation through PLT-01, PLT-08–13 an
 
 ## 14. Open decisions and requests
 
-- G1: agree registry and contract revision, role privileges, queue envelope and error/usage fixtures, storage build/policy, signed ingress, and exact webhook contract.
-- G1/G2: approve model capabilities, vector identity/dimension, daily budgets and gateway concurrency; verify hard-budget behavior before paid dispatch.
-- G2/G3: confirm eval schema, submission and scoring evidence, typical document corpus and measured performance targets.
+- G1: review the PLT-01 candidate registry, role privileges, queue envelope, gateway error/usage fixtures and API-first storage. Obtain both peers' shared approval; PLT-02/03 own delivery and webhook/eval decisions.
+- Before G2: PLT-08–13 validate actual pinned services, MinIO build, model capabilities, vector identity/dimension, quotas and daily budgets, and atomic admission. No unapproved dispatch.
+- G2/G3: confirm eval schema, submission and scoring evidence, actual corpus manifest defined in architecture §10.1 and original measured performance targets.
 - G4: verify recovery, capacity and egress isolation against actual shared services.
 
 Track decisions in architecture §17 and the corresponding Platform issues. Pending review is not approval.

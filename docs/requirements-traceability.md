@@ -3,14 +3,14 @@
 | Property     | Value                                                             |
 | ------------ | ----------------------------------------------------------------- |
 | Status       | Proposed — verification pending                                   |
-| Version      | 0.2.0                                                             |
-| Last updated | 2026-12-04                                                        |
+| Version      | 0.2.1                                                             |
+| Last updated | 2026-12-25                                                        |
 | Companion    | [Software architecture](architecture.md)                          |
 | Sources      | Lumen SRS §§4–7 and Shared layer baseline §§3–7, dated 2026-11-14 |
 
 This matrix maps every product requirement and shared baseline requirement to its proposed architecture, implementation work package, and acceptance evidence. It is a planning artifact, not evidence that the requirements already pass. All rows are initially **Not verified**. Update the matrix with PR/test/report links as implementation progresses. Musts cannot be dropped to recover time; defer Should/Could according to the SRS.
 
-Ticket links refer to the current 14-issue backlog. G1 evidence is recorded in [architecture.md §17](architecture.md#17-design-decisions-and-review-gates); implementation and shared integration verification remain pending. Optional requirements retain their original SRS priorities.
+Ticket links refer to the current 14-issue backlog. G1 evidence is recorded in [architecture.md §17](architecture.md#17-design-decisions-and-review-gates); technical design check and finding dispositions are recorded there; written peer/team review and all implementation/shared integration verification remain pending. Optional requirements retain their original SRS priorities.
 
 ## 1. Functional requirements
 
@@ -52,7 +52,7 @@ Ticket links refer to the current 14-issue backlog. G1 evidence is recorded in [
 | NFR-06 | Average LLM cost per answer <= USD 0.03 (baseline)                         | §7.3, §10 / [LUM-07](https://github.com/Triad-Weave/Lumen/issues/7), [LUM-09](https://github.com/Triad-Weave/Lumen/issues/9), [LUM-11](https://github.com/Triad-Weave/Lumen/issues/11), [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13)                                                                    | Gateway cost records including query embedding and generation, divide by attempts; separately record judge costs.                                                                                                                                                                                          |
 | NFR-07 | No document-text model egress except through shared gateway                | §12.3 / [LUM-01](https://github.com/Triad-Weave/Lumen/issues/1), [LUM-07](https://github.com/Triad-Weave/Lumen/issues/7), [LUM-09](https://github.com/Triad-Weave/Lumen/issues/9), [LUM-12](https://github.com/Triad-Weave/Lumen/issues/12), [LUM-13](https://github.com/Triad-Weave/Lumen/issues/13) + platform    | NetworkPolicy/equivalent and denied direct provider request; gateway-only model calls, no raw content in telemetry. / [PLT-04](https://github.com/Triad-Weave/Platform/issues/4), [PLT-12](https://github.com/Triad-Weave/Platform/issues/12), [PLT-13](https://github.com/Triad-Weave/Platform/issues/13) |
 
-**Baseline interpretation:** only NFR-02, NFR-03 and NFR-06 are marked baseline in the SRS; confirm them with the mentor after the first Day 15 eval. NFR-01 is a hard zero-leak rule. Source: Lumen SRS §5, p. 6.
+**Baseline interpretation:** only NFR-02, NFR-03 and NFR-06 are marked baseline in the SRS; retain them and review actual results with the team after the first Day 15 eval. NFR-01 is a hard zero-leak rule. Source: Lumen SRS §5, p. 6.
 
 ## 3. Shared platform baseline
 
@@ -82,12 +82,12 @@ Platform provisions shared services; Lumen consumes them and verifies product-sp
 
 ## 4. Design and delivery gates
 
-| Gate      | Evidence to record (pending)                                                                                                                                                                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Day 4     | Single design proposal; written Folio-owner review of Lumen; Lumen-owner written review of Sentinel; shared-services proposal.                                                                                                                                 |
-| G1 Day 5  | Mentor review of component diagram, adding document/failure and asking sequences, data model, scope placement, retrieval/chunking/reranking, citations, scaling/poison files, evaluations, at least 4 ADRs, risks and effort; compare reference once supplied. |
-| G2 Day 10 | GitOps deployment; upload/queue/index visible status; first scoped answer and citation.                                                                                                                                                                        |
-| G3 Day 15 | Both frozen suites run with one command and appear on shared dashboard; baseline targets reviewed.                                                                                                                                                             |
-| G4 Day 20 | Every Must evidenced; 300-doc bulk ingest and scaling; same question from different scopes; mentor adversarial attempt; zero-leak latest committed report; measured before/after change; README, ADRs, AI log, 3–5 minute video.                               |
+| Gate      | Evidence to record (pending)                                                                                                                                                                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Day 4     | Single design proposal; written Folio-owner review of Lumen; Lumen-owner written review of Sentinel; shared-services proposal.                                                                                                                                         |
+| G1 Day 5  | Team G1 design review of component diagram, adding document/failure and asking sequences, data model, scope placement, retrieval/chunking/reranking, citations, scaling/poison files, evaluations, at least 4 ADRs, risks and effort; compare reference once supplied. |
+| G2 Day 10 | GitOps deployment; upload/queue/index visible status; first scoped answer and citation.                                                                                                                                                                                |
+| G3 Day 15 | Both frozen suites run with one command and appear on shared dashboard; baseline targets reviewed.                                                                                                                                                                     |
+| G4 Day 20 | Every Must evidenced; 300-doc bulk ingest and scaling; same question from different scopes; independent peer adversarial attempt; zero-leak latest committed report; measured before/after change; README, ADRs, AI log, 3–5 minute video.                             |
 
 Sources: Lumen SRS §§6–7 and Shared layer §§5–7. Folio/Sentinel product-specific acceptance (invoice rules, rollback agent, fault scenarios) is not Lumen scope; only their shared interface needs are tracked here.
